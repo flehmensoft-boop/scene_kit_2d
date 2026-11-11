@@ -1,0 +1,18 @@
+# Godot 4
+.godot/
+/android/
+*.tmp
+
+# Export
+export_presets.cfg
+/build/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+*.code-workspace
+
+# Local-only notes for Claude Code (not committed)
+CLAUDE.local.md

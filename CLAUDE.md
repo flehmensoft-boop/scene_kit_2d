@@ -1,0 +1,47 @@
+# Scene Kit 2D
+
+Godot 4 向けエディタプラグイン（2D制作支援）。最初の機能は TileSet 検証（Terrain の接続条件の欠け、衝突ポリゴン未設定の検出）。
+
+このリポジトリは公開される。技術情報以外はファイルにもコミットメッセージにも書かない。
+
+## 対象バージョン
+
+- Godot **4.5 以上**。動作確認は 4.5 と 4.6.1 で行う
+- `TileMapLayer` を前提にする。非推奨の `TileMap`（layer 引数つきの API）は使わない
+- テスト素材（`project.godot`、`test_scenes/`）は **4.5 のエディタで編集・保存する**。新しいエディタで保存すると `config/features` やファイル形式が上がり、4.5 で開けなくなるおそれがある
+
+## コーディング規約
+
+- GDScript のみ（C#、GDExtension は使わない）
+- Godot 3 の API・構文は使わない（`yield`、`export var`、`onready var`、`tool`、`connect("signal", obj, "method")`、`KinematicBody2D` など）。4 の `await`、`@export`、`@onready`、`@tool`、`signal.connect(callable)` を使う
+- 静的型付けを使う。変数・引数・戻り値・ループ変数に型を書く（`var x: int`、`func f(a: Vector2i) -> void`、`for c: Vector2i in cells`）。コレクションは `Array[T]`、`Dictionary[K, V]` を使う
+- エディタで動くスクリプトには `@tool` を付ける
+- インデントはタブ（Godot の既定）
+
+## ディレクトリ構成
+
+```
+addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォルダだけ）
+  plugin.cfg
+  plugin.gd            EditorPlugin
+test_scenes/           検証用の素材（わざと不具合を含む。README.md に正解一覧）
+project.godot          動作確認用のプロジェクト
+```
+
+- `*.uid` と `*.import` はコミットする。`.godot/` はコミットしない
+- 改行は LF（`.gitattributes` で統一）
+
+## プラグインの有効化と動作確認
+
+1. Godot 4.5 でリポジトリ直下の `project.godot` を開く
+2. プロジェクト → プロジェクト設定 → プラグイン で「Scene Kit 2D」が有効になっていることを確認する（`project.godot` の `[editor_plugins]` で有効化済み）
+3. `test_scenes/broken_tilemap.tscn` を開き、`test_scenes/README.md` の想定どおりに検出されるか確認する
+
+コマンドラインでの確認（Windows の例。Godot のパスは環境に合わせる）：
+
+```powershell
+# エディタを起動せずにインポートだけ行う
+Godot_v4.5-stable_win64_console.exe --headless --path . --import
+# プラグインを有効にした状態でエディタを起動して終了し、エラーが出ないか見る
+Godot_v4.5-stable_win64_console.exe --headless --editor --path . --quit
+```
