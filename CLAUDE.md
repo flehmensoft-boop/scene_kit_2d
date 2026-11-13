@@ -24,7 +24,8 @@ Godot 4 向けエディタプラグイン（2D制作支援）。最初の機能�
 addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォルダだけ）
   plugin.cfg
   plugin.gd            EditorPlugin（ドックの登録だけ）
-  dock.gd              右上のドック。編集中シーンの TileMapLayer の TileSet を検査して一覧表示
+  dock.gd              右上のドック。編集中シーンの TileMapLayer の TileSet を検査し、縮小図と一覧で表示
+  atlas_preview.gd     アトラスの縮小図。問題のあるタイルに赤枠・斜線、選択中のタイルを黄枠で点滅
   tile_set_checker.gd  検査ロジック（エディタ・UI に依存しない。テストから直接呼ぶ）
 tests/                 ヘッドレスで動くテスト（SceneTree を継承、終了コード 0 で成功）
 test_scenes/           検証用の素材（わざと不具合を含む。README.md に正解一覧）
