@@ -1,10 +1,14 @@
 @tool
 extends VBoxContainer
 ## Dock that runs the TileSet checks on the TileMapLayers of the edited scene.
-## Shows each atlas with the problem tiles marked, plus a list of findings.
+## Shows each atlas with the problem tiles marked, plus a list of findings
+## with a thumbnail of each tile.
 
 const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
 const AtlasPreview := preload("res://addons/scene_kit_2d/atlas_preview.gd")
+const I18n := preload("res://addons/scene_kit_2d/i18n.gd")
+
+const THUMBNAIL_SIZE: int = 32
 
 
 ## One row of the result list and what it refers to.
@@ -23,19 +27,23 @@ var _preview_box: VBoxContainer
 var _results: Tree
 ## Key: _preview_key(tile_set, source_id)
 var _previews: Dictionary[String, AtlasPreview] = {}
+## Key: _item_key(tile_set, source_id, coords)
 var _items: Dictionary[String, TreeItem] = {}
+## Atlas images for thumbnails, per texture. Cleared on every check.
+var _images: Dictionary[Texture2D, Image] = {}
 
 
 func _init() -> void:
 	name = "Scene Kit 2D"
+	I18n.set_language(_editor_language())
 
 	_check_button = Button.new()
-	_check_button.text = "Check TileSets in scene"
+	_check_button.text = I18n.text("check_button")
 	_check_button.pressed.connect(_on_check_pressed)
 	add_child(_check_button)
 
 	_summary = Label.new()
-	_summary.text = "Not checked yet."
+	_summary.text = I18n.text("not_checked")
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_summary)
 
@@ -66,7 +74,7 @@ func _on_check_pressed() -> void:
 	_clear_results()
 	var root: Node = EditorInterface.get_edited_scene_root()
 	if root == null:
-		_summary.text = "No scene is open."
+		_summary.text = I18n.text("no_scene")
 		return
 
 	# One TileSet can be shared by several layers; check it once and
@@ -77,7 +85,7 @@ func _on_check_pressed() -> void:
 			layers_by_tile_set[layer.tile_set] = layer
 
 	if layers_by_tile_set.is_empty():
-		_summary.text = "No TileMapLayer with a TileSet in this scene."
+		_summary.text = I18n.text("no_layers")
 		return
 
 	var tree_root: TreeItem = _results.create_item()
@@ -96,11 +104,16 @@ func _on_check_pressed() -> void:
 		for finding: TileSetChecker.Finding in findings:
 			var item: TreeItem = _results.create_item(set_item)
 			item.set_text(0, _describe_finding(finding))
-			item.set_tooltip_text(0, finding.message)
+			item.set_tooltip_text(0, _describe_hint(finding))
 			item.set_metadata(0, _make_entry(layer, tile_set, finding))
 			if finding.source_id < 0:
 				continue
-			_items[_item_key(tile_set, finding.source_id, finding.atlas_coords)] = item
+			var thumbnail: Texture2D = _make_thumbnail(tile_set, finding)
+			if thumbnail != null:
+				item.set_icon(0, thumbnail)
+			var key: String = _item_key(tile_set, finding.source_id, finding.atlas_coords)
+			if not _items.has(key):
+				_items[key] = item  # First finding per tile wins for clicks.
 			if not marks_by_source.has(finding.source_id):
 				marks_by_source[finding.source_id] = {}
 			var marks: Dictionary = marks_by_source[finding.source_id]
@@ -110,7 +123,10 @@ func _on_check_pressed() -> void:
 		for source_id: int in marks_by_source:
 			_add_preview(tile_set, source_id, marks_by_source[source_id])
 
-	_summary.text = "%d finding(s) in %d TileSet(s). Select a row to locate the tile; double-click to open the TileSet." % [total, layers_by_tile_set.size()]
+	if total == 0:
+		_summary.text = I18n.text("summary_none", {"sets": layers_by_tile_set.size()})
+	else:
+		_summary.text = I18n.text("summary", {"total": total, "sets": layers_by_tile_set.size()})
 
 
 func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
@@ -119,7 +135,7 @@ func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
 		return
 	var title: Label = Label.new()
 	var texture_name: String = atlas.texture.resource_path.get_file() if not atlas.texture.resource_path.is_empty() else "texture"
-	title.text = "%s  -  Source %d (%s)" % [_describe_tile_set(tile_set), source_id, texture_name]
+	title.text = I18n.text("preview_title", {"tile_set": _describe_tile_set(tile_set), "source": source_id, "texture": texture_name})
 	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_preview_box.add_child(title)
 
@@ -143,10 +159,11 @@ func _on_item_selected() -> void:
 	if preview == null:
 		return
 	preview.highlight(entry.finding.atlas_coords)
-	_preview_scroll.ensure_control_visible(preview)
+	_scroll_preview_to(preview, preview.get_mark_rect(entry.finding.atlas_coords))
 
 
-## Selects the layer so the TileMap panel opens, then opens the TileSet in it.
+## Selects the layer so the TileMap panel opens. Switching the bottom panel to
+## the TileSet tab has no public API, so the summary text tells the user.
 func _on_item_activated() -> void:
 	var entry: Entry = _selected_entry()
 	if entry == null or not is_instance_valid(entry.layer):
@@ -154,7 +171,6 @@ func _on_item_activated() -> void:
 	var selection: EditorSelection = EditorInterface.get_selection()
 	selection.clear()
 	selection.add_node(entry.layer)
-	EditorInterface.edit_resource(entry.tile_set)
 
 
 func _on_preview_tile_clicked(coords: Vector2i, tile_set: TileSet, source_id: int) -> void:
@@ -166,10 +182,54 @@ func _on_preview_tile_clicked(coords: Vector2i, tile_set: TileSet, source_id: in
 	_on_item_selected()  # Do not rely on select() emitting item_selected.
 
 
+## Centers the tile vertically in the preview area.
+func _scroll_preview_to(preview: AtlasPreview, rect: Rect2) -> void:
+	var content_y: float = preview.position.y + rect.get_center().y
+	_preview_scroll.scroll_vertical = int(content_y - _preview_scroll.size.y / 2.0)
+
+
+## Cuts the tile out of the atlas and scales it to fit THUMBNAIL_SIZE
+## (integer scale with nearest filtering, to keep pixel art sharp).
+func _make_thumbnail(tile_set: TileSet, finding: TileSetChecker.Finding) -> Texture2D:
+	var atlas: TileSetAtlasSource = tile_set.get_source(finding.source_id) as TileSetAtlasSource
+	if atlas == null or atlas.texture == null:
+		return null
+	var image: Image = _get_image(atlas.texture)
+	if image == null:
+		return null
+	var region: Rect2i = atlas.get_tile_texture_region(finding.atlas_coords)
+	region = region.intersection(Rect2i(Vector2i.ZERO, image.get_size()))
+	if region.size.x <= 0 or region.size.y <= 0:
+		return null
+	var tile_image: Image = image.get_region(region)
+	var longest: int = maxi(region.size.x, region.size.y)
+	var target: Vector2i
+	if longest <= THUMBNAIL_SIZE:
+		var factor: int = maxi(1, floori(float(THUMBNAIL_SIZE) / longest))
+		target = region.size * factor
+	else:
+		target = Vector2i((Vector2(region.size) * THUMBNAIL_SIZE / longest).round()).max(Vector2i.ONE)
+	tile_image.resize(target.x, target.y, Image.INTERPOLATE_NEAREST)
+	return ImageTexture.create_from_image(tile_image)
+
+
+func _get_image(texture: Texture2D) -> Image:
+	if _images.has(texture):
+		return _images[texture]
+	var image: Image = texture.get_image()
+	if image != null and image.is_compressed():
+		image = image.duplicate() as Image
+		if image.decompress() != OK:
+			image = null
+	_images[texture] = image
+	return image
+
+
 func _clear_results() -> void:
 	_results.clear()
 	_previews.clear()
 	_items.clear()
+	_images.clear()
 	for child: Node in _preview_box.get_children():
 		_preview_box.remove_child(child)
 		child.queue_free()
@@ -195,7 +255,6 @@ func _preview_key(tile_set: TileSet, source_id: int) -> String:
 
 
 func _item_key(tile_set: TileSet, source_id: int, coords: Vector2i) -> String:
-	# First finding per tile wins, so a click on the tile selects that row.
 	return "%d:%d:%d,%d" % [tile_set.get_instance_id(), source_id, coords.x, coords.y]
 
 
@@ -208,15 +267,39 @@ func _find_tile_map_layers(root: Node) -> Array[TileMapLayer]:
 	return layers
 
 
+func _editor_language() -> String:
+	var settings: EditorSettings = EditorInterface.get_editor_settings()
+	if settings == null or not settings.has_setting("interface/editor/editor_language"):
+		return "en"
+	return str(settings.get_setting("interface/editor/editor_language"))
+
+
 func _describe_tile_set(tile_set: TileSet) -> String:
 	if tile_set.resource_path.is_empty():
-		return "TileSet (embedded)"
+		return I18n.text("embedded_tile_set")
 	return tile_set.resource_path.get_file()
 
 
 func _describe_finding(finding: TileSetChecker.Finding) -> String:
-	if finding.rule == TileSetChecker.RULE_NO_COLLISION:
-		var alt: String = "" if finding.alternative == 0 else " alt %d" % finding.alternative
-		return "Source %d  (%d, %d)%s: no collision (physics layer %d)" % [
-			finding.source_id, finding.atlas_coords.x, finding.atlas_coords.y, alt, finding.physics_layer]
-	return finding.message
+	match finding.rule:
+		TileSetChecker.RULE_NO_COLLISION:
+			var alternative: String = "" if finding.alternative == 0 else I18n.text("alternative", {"alternative": finding.alternative})
+			return I18n.text("no_collision", {
+				"source": finding.source_id,
+				"x": finding.atlas_coords.x,
+				"y": finding.atlas_coords.y,
+				"alternative": alternative,
+				"layer": finding.physics_layer,
+			})
+		TileSetChecker.RULE_NO_PHYSICS_LAYER:
+			return I18n.text("no_physics_layer")
+	return finding.rule
+
+
+func _describe_hint(finding: TileSetChecker.Finding) -> String:
+	match finding.rule:
+		TileSetChecker.RULE_NO_COLLISION:
+			return I18n.text("no_collision_hint", {"layer": finding.physics_layer})
+		TileSetChecker.RULE_NO_PHYSICS_LAYER:
+			return I18n.text("no_physics_layer_hint")
+	return ""

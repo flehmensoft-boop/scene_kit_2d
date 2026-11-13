@@ -6,6 +6,8 @@ signal tile_clicked(coords: Vector2i)
 
 const NO_TILE: Vector2i = Vector2i(-1, -1)
 const MAX_SCALE: float = 8.0
+const MIN_MARK_SIZE: float = 12.0
+const MIN_GRID_SIZE: float = 6.0
 const GRID_COLOR: Color = Color(1.0, 1.0, 1.0, 0.25)
 const MARK_COLOR: Color = Color(1.0, 0.2, 0.2)
 const MARK_FILL: Color = Color(1.0, 0.2, 0.2, 0.3)
@@ -59,6 +61,14 @@ func get_tile_rect(coords: Vector2i) -> Rect2:
 	return Rect2(region.position * scale_factor, region.size * scale_factor)
 
 
+## Tile rect enlarged around its center to at least MIN_MARK_SIZE, so marks
+## stay visible when a large atlas is scaled down.
+func get_mark_rect(coords: Vector2i) -> Rect2:
+	var rect: Rect2 = get_tile_rect(coords)
+	var mark_size: Vector2 = rect.size.max(Vector2(MIN_MARK_SIZE, MIN_MARK_SIZE))
+	return Rect2(rect.get_center() - mark_size / 2.0, mark_size)
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_update_min_height()
@@ -70,20 +80,22 @@ func _draw() -> void:
 	var texture_size: Vector2 = atlas.texture.get_size()
 	draw_texture_rect(atlas.texture, Rect2(Vector2.ZERO, texture_size * _get_scale()), false)
 
-	for tile_index: int in atlas.get_tiles_count():
-		draw_rect(get_tile_rect(atlas.get_tile_id(tile_index)), GRID_COLOR, false, 1.0)
+	# A grid of tiny tiles is noise; draw it only when tiles are big enough.
+	if atlas.get_tiles_count() > 0 and get_tile_rect(atlas.get_tile_id(0)).size.x >= MIN_GRID_SIZE:
+		for tile_index: int in atlas.get_tiles_count():
+			draw_rect(get_tile_rect(atlas.get_tile_id(tile_index)), GRID_COLOR, false, 1.0)
 
 	for coords: Vector2i in marks:
 		if not atlas.has_tile(coords):
 			continue
-		var rect: Rect2 = get_tile_rect(coords)
+		var rect: Rect2 = get_mark_rect(coords)
 		draw_rect(rect, MARK_FILL, true)
 		draw_line(rect.position, rect.end, MARK_COLOR, 2.0)
 		draw_line(Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), MARK_COLOR, 2.0)
 		draw_rect(rect, MARK_COLOR, false, 2.0)
 
 	if _highlighted != NO_TILE and _blink_visible and atlas.has_tile(_highlighted):
-		draw_rect(get_tile_rect(_highlighted).grow(2.0), HIGHLIGHT_COLOR, false, 3.0)
+		draw_rect(get_mark_rect(_highlighted).grow(2.0), HIGHLIGHT_COLOR, false, 3.0)
 
 
 func _get_tooltip(at_position: Vector2) -> String:

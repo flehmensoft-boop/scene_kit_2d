@@ -26,7 +26,8 @@ addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォル
   plugin.gd            EditorPlugin（ドックの登録だけ）
   dock.gd              右上のドック。編集中シーンの TileMapLayer の TileSet を検査し、縮小図と一覧で表示
   atlas_preview.gd     アトラスの縮小図。問題のあるタイルに赤枠・斜線、選択中のタイルを黄枠で点滅
-  tile_set_checker.gd  検査ロジック（エディタ・UI に依存しない。テストから直接呼ぶ）
+  tile_set_checker.gd  検査ロジック（エディタ・UI・表示文言に依存しない。テストから直接呼ぶ）
+  i18n.gd              UI 文言（英語・日本語）。エディタの表示言語で切り替え、未対応の言語は英語
 tests/                 ヘッドレスで動くテスト（SceneTree を継承、終了コード 0 で成功）
 test_scenes/           検証用の素材（わざと不具合を含む。README.md に正解一覧）
 project.godot          動作確認用のプロジェクト
@@ -52,4 +53,5 @@ Godot_v4.5-stable_win64_console.exe --headless --editor --path . --quit
 Godot_v4.5-stable_win64_console.exe --headless --path . --script res://tests/test_tile_set_checker.gd
 ```
 
+- 画面に出す文言はすべて `i18n.gd` に置き、英語と日本語の両方を書く（キーとプレースホルダーの一致は `tests/test_i18n.gd` が確認する）
 - 検査ロジックは `tile_set_checker.gd` に置き、ドックからもテストからも同じ関数を呼ぶ。新しい検出ルールを足すときは、テストと `test_scenes/README.md` の正解一覧も更新する

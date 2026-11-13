@@ -2,7 +2,8 @@
 extends RefCounted
 ## Static checks for TileSet configuration problems.
 ##
-## Pure logic: no editor or UI dependency, so it can run from headless tests.
+## Pure logic: no editor, UI or display text, so it can run from headless
+## tests. The dock turns a Finding into text (see i18n.gd).
 
 const RULE_NO_PHYSICS_LAYER: String = "no_physics_layer"
 const RULE_NO_COLLISION: String = "no_collision"
@@ -16,7 +17,6 @@ class Finding:
 	var atlas_coords: Vector2i = Vector2i(-1, -1)
 	var alternative: int = 0
 	var physics_layer: int = -1
-	var message: String = ""
 
 
 ## Reports a TileSet without physics layers, or every tile (including
@@ -27,7 +27,6 @@ static func check_collision(tile_set: TileSet) -> Array[Finding]:
 	if layer_count == 0:
 		var finding: Finding = Finding.new()
 		finding.rule = RULE_NO_PHYSICS_LAYER
-		finding.message = "No physics layer. Tiles cannot have collision until one is added (TileSet inspector > Physics Layers)."
 		findings.append(finding)
 		return findings
 
@@ -50,6 +49,5 @@ static func check_collision(tile_set: TileSet) -> Array[Finding]:
 					finding.atlas_coords = coords
 					finding.alternative = alternative
 					finding.physics_layer = layer
-					finding.message = "No collision polygon on physics layer %d." % layer
 					findings.append(finding)
 	return findings
