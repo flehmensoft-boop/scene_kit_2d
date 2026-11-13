@@ -52,7 +52,8 @@ func _init() -> void:
 	add_child(split)
 
 	_preview_scroll = ScrollContainer.new()
-	_preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_preview_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_preview_scroll.resized.connect(_update_fit_width)
 	_preview_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview_scroll.custom_minimum_size.y = 120.0
 	split.add_child(_preview_scroll)
@@ -127,6 +128,9 @@ func _on_check_pressed() -> void:
 		_summary.text = I18n.text("summary_none", {"sets": layers_by_tile_set.size()})
 	else:
 		_summary.text = I18n.text("summary", {"total": total, "sets": layers_by_tile_set.size()})
+	if not _previews.is_empty():
+		_summary.text += "
+" + I18n.text("zoom_hint")
 
 
 func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
@@ -144,7 +148,10 @@ func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
 		typed_marks[coords] = marks[coords]
 	var preview: AtlasPreview = AtlasPreview.new()
 	preview.setup(atlas, typed_marks)
+	preview.fit_width = _fit_width()
 	preview.tile_clicked.connect(_on_preview_tile_clicked.bind(tile_set, source_id))
+	preview.zoomed.connect(_on_preview_zoomed)
+	preview.panned.connect(_on_preview_panned)
 	_preview_box.add_child(preview)
 	_previews[_preview_key(tile_set, source_id)] = preview
 
@@ -182,10 +189,38 @@ func _on_preview_tile_clicked(coords: Vector2i, tile_set: TileSet, source_id: in
 	_on_item_selected()  # Do not rely on select() emitting item_selected.
 
 
-## Centers the tile vertically in the preview area.
+## Keeps the point under the mouse in place while zooming.
+func _on_preview_zoomed(local_position: Vector2, ratio: float) -> void:
+	var target: Vector2 = Vector2(_preview_scroll.scroll_horizontal, _preview_scroll.scroll_vertical) + local_position * (ratio - 1.0)
+	# The scroll range follows the new size only after the container re-sorts.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_preview_scroll.scroll_horizontal = int(target.x)
+	_preview_scroll.scroll_vertical = int(target.y)
+
+
+func _on_preview_panned(relative: Vector2) -> void:
+	_preview_scroll.scroll_horizontal -= int(relative.x)
+	_preview_scroll.scroll_vertical -= int(relative.y)
+
+
+## Centers the tile in the preview area.
 func _scroll_preview_to(preview: AtlasPreview, rect: Rect2) -> void:
-	var content_y: float = preview.position.y + rect.get_center().y
-	_preview_scroll.scroll_vertical = int(content_y - _preview_scroll.size.y / 2.0)
+	var center: Vector2 = preview.position + rect.get_center()
+	_preview_scroll.scroll_horizontal = int(center.x - _preview_scroll.size.x / 2.0)
+	_preview_scroll.scroll_vertical = int(center.y - _preview_scroll.size.y / 2.0)
+
+
+func _update_fit_width() -> void:
+	var width: float = _fit_width()
+	for preview: AtlasPreview in _previews.values():
+		preview.fit_width = width
+
+
+## Preview area width minus room for the vertical scroll bar.
+func _fit_width() -> float:
+	var bar: float = _preview_scroll.get_v_scroll_bar().get_combined_minimum_size().x
+	return maxf(_preview_scroll.size.x - bar - 4.0, 16.0)
 
 
 ## Cuts the tile out of the atlas and scales it to fit THUMBNAIL_SIZE

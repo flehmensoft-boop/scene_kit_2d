@@ -25,7 +25,7 @@ addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォル
   plugin.cfg
   plugin.gd            EditorPlugin（ドックの登録だけ）
   dock.gd              右上のドック。編集中シーンの TileMapLayer の TileSet を検査し、縮小図と一覧で表示
-  atlas_preview.gd     アトラスの縮小図。問題のあるタイルに赤枠・斜線、選択中のタイルを黄枠で点滅
+  atlas_preview.gd     アトラスの縮小図。問題のあるタイルに赤枠・斜線、選択中のタイルを黄枠で点滅。Ctrl + ホイールで拡大縮小、左右同時押し・中ボタン・Space + 左のドラッグで移動
   tile_set_checker.gd  検査ロジック（エディタ・UI・表示文言に依存しない。テストから直接呼ぶ）
   i18n.gd              UI 文言（英語・日本語）。エディタの表示言語で切り替え、未対応の言語は英語
 tests/                 ヘッドレスで動くテスト（SceneTree を継承、終了コード 0 で成功）

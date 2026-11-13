@@ -1,11 +1,19 @@
 @tool
 extends Control
 ## Draws a TileSetAtlasSource texture and marks tiles that have findings.
+## Fits the given width until the user zooms with Ctrl + mouse wheel.
 
 signal tile_clicked(coords: Vector2i)
+## Emitted after a zoom. Content under local_position (old scale) should be
+## kept under the mouse by scrolling by local_position * (ratio - 1).
+signal zoomed(local_position: Vector2, ratio: float)
+## Emitted while dragging to pan (left + right, middle, or Space + left).
+## The view should scroll by -relative.
+signal panned(relative: Vector2)
 
 const NO_TILE: Vector2i = Vector2i(-1, -1)
-const MAX_SCALE: float = 8.0
+const MAX_FIT_SCALE: float = 8.0
+const ZOOM_LEVELS: Array[float] = [0.125, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0]
 const MIN_MARK_SIZE: float = 12.0
 const MIN_GRID_SIZE: float = 6.0
 const GRID_COLOR: Color = Color(1.0, 1.0, 1.0, 0.25)
@@ -16,10 +24,18 @@ const HIGHLIGHT_COLOR: Color = Color(1.0, 0.85, 0.1)
 var atlas: TileSetAtlasSource
 ## Tooltip text per marked tile. Its keys are the tiles drawn as marked.
 var marks: Dictionary[Vector2i, String] = {}
+## Width to fit the texture into while the user has not zoomed.
+var fit_width: float = 0.0:
+	set(value):
+		fit_width = value
+		_update_min_size()
+		queue_redraw()
 
+var _user_scale: float = 0.0  # 0 = fit to fit_width
 var _highlighted: Vector2i = NO_TILE
 var _blink_visible: bool = true
 var _blink_tween: Tween
+var _dragged: bool = false  # A pan happened since the buttons went down.
 
 
 func _init() -> void:
@@ -32,7 +48,7 @@ func _init() -> void:
 func setup(source: TileSetAtlasSource, tile_marks: Dictionary[Vector2i, String]) -> void:
 	atlas = source
 	marks = tile_marks
-	_update_min_height()
+	_update_min_size()
 	queue_redraw()
 
 
@@ -54,9 +70,41 @@ func clear_highlight() -> void:
 	queue_redraw()
 
 
+## Zooms one step in (direction > 0) or out (direction < 0). Returns the
+## ratio new_scale / old_scale (1.0 when already at the limit).
+func zoom_step(direction: int) -> float:
+	var old_scale: float = get_scale_factor()
+	var new_scale: float = old_scale
+	if direction > 0:
+		for level: float in ZOOM_LEVELS:
+			if level > old_scale + 0.001:
+				new_scale = level
+				break
+	else:
+		for index: int in range(ZOOM_LEVELS.size() - 1, -1, -1):
+			if ZOOM_LEVELS[index] < old_scale - 0.001:
+				new_scale = ZOOM_LEVELS[index]
+				break
+	_user_scale = new_scale
+	_update_min_size()
+	queue_redraw()
+	return new_scale / old_scale
+
+
+func get_scale_factor() -> float:
+	if _user_scale > 0.0:
+		return _user_scale
+	if atlas == null or atlas.texture == null or fit_width <= 0.0:
+		return 1.0
+	var scale_factor: float = minf(fit_width / atlas.texture.get_width(), MAX_FIT_SCALE)
+	if scale_factor >= 1.0:
+		scale_factor = floorf(scale_factor)  # Integer scale keeps pixel art sharp.
+	return scale_factor
+
+
 ## Rect of the tile in this control's coordinates.
 func get_tile_rect(coords: Vector2i) -> Rect2:
-	var scale_factor: float = _get_scale()
+	var scale_factor: float = get_scale_factor()
 	var region: Rect2 = Rect2(atlas.get_tile_texture_region(coords))
 	return Rect2(region.position * scale_factor, region.size * scale_factor)
 
@@ -69,16 +117,21 @@ func get_mark_rect(coords: Vector2i) -> Rect2:
 	return Rect2(rect.get_center() - mark_size / 2.0, mark_size)
 
 
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED:
-		_update_min_height()
+func get_tile_at(local_position: Vector2) -> Vector2i:
+	if atlas == null:
+		return NO_TILE
+	for tile_index: int in atlas.get_tiles_count():
+		var coords: Vector2i = atlas.get_tile_id(tile_index)
+		if get_tile_rect(coords).has_point(local_position):
+			return coords
+	return NO_TILE
 
 
 func _draw() -> void:
 	if atlas == null or atlas.texture == null:
 		return
 	var texture_size: Vector2 = atlas.texture.get_size()
-	draw_texture_rect(atlas.texture, Rect2(Vector2.ZERO, texture_size * _get_scale()), false)
+	draw_texture_rect(atlas.texture, Rect2(Vector2.ZERO, texture_size * get_scale_factor()), false)
 
 	# A grid of tiny tiles is noise; draw it only when tiles are big enough.
 	if atlas.get_tiles_count() > 0 and get_tile_rect(atlas.get_tile_id(0)).size.x >= MIN_GRID_SIZE:
@@ -99,7 +152,7 @@ func _draw() -> void:
 
 
 func _get_tooltip(at_position: Vector2) -> String:
-	var coords: Vector2i = _tile_at(at_position)
+	var coords: Vector2i = get_tile_at(at_position)
 	if coords == NO_TILE:
 		return ""
 	if marks.has(coords):
@@ -108,41 +161,56 @@ func _get_tooltip(at_position: Vector2) -> String:
 
 
 func _gui_input(event: InputEvent) -> void:
-	var button: InputEventMouseButton = event as InputEventMouseButton
-	if button == null or not button.pressed or button.button_index != MOUSE_BUTTON_LEFT:
+	var motion: InputEventMouseMotion = event as InputEventMouseMotion
+	if motion != null:
+		if _is_pan_drag(motion.button_mask):
+			_dragged = true
+			mouse_default_cursor_shape = Control.CURSOR_DRAG
+			panned.emit(motion.relative)
+			accept_event()
 		return
-	var coords: Vector2i = _tile_at(button.position)
-	if coords != NO_TILE:
-		tile_clicked.emit(coords)
-		accept_event()
+
+	var button: InputEventMouseButton = event as InputEventMouseButton
+	if button == null:
+		return
+	var wheel: bool = button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN
+	if wheel:
+		if button.pressed and button.is_command_or_control_pressed():
+			var ratio: float = zoom_step(1 if button.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+			if not is_equal_approx(ratio, 1.0):
+				zoomed.emit(button.position, ratio)
+			accept_event()  # Keep the ScrollContainer from scrolling too.
+		return
+
+	if button.pressed:
+		return
+	# A click is decided on release, so that the left button of a
+	# left + right pan does not select a tile.
+	var released_all: bool = button.button_mask == 0
+	if button.button_index == MOUSE_BUTTON_LEFT and released_all and not _dragged:
+		var coords: Vector2i = get_tile_at(button.position)
+		if coords != NO_TILE:
+			tile_clicked.emit(coords)
+			accept_event()
+	if released_all:
+		_dragged = false
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
 
 
-func _tile_at(local_position: Vector2) -> Vector2i:
-	if atlas == null:
-		return NO_TILE
-	for tile_index: int in atlas.get_tiles_count():
-		var coords: Vector2i = atlas.get_tile_id(tile_index)
-		if get_tile_rect(coords).has_point(local_position):
-			return coords
-	return NO_TILE
+func _is_pan_drag(mask: int) -> bool:
+	if mask & MOUSE_BUTTON_MASK_MIDDLE:
+		return true
+	if mask & MOUSE_BUTTON_MASK_LEFT:
+		return bool(mask & MOUSE_BUTTON_MASK_RIGHT) or Input.is_key_pressed(KEY_SPACE)
+	return false
 
 
-## Fits the texture to the width; integer scale when enlarging (pixel art).
-func _get_scale() -> float:
-	if atlas == null or atlas.texture == null or size.x <= 0.0:
-		return 1.0
-	var scale_factor: float = minf(size.x / atlas.texture.get_width(), MAX_SCALE)
-	if scale_factor >= 1.0:
-		scale_factor = floorf(scale_factor)
-	return scale_factor
-
-
-func _update_min_height() -> void:
+func _update_min_size() -> void:
 	if atlas == null or atlas.texture == null:
 		return
-	var height: float = atlas.texture.get_height() * _get_scale()
-	if not is_equal_approx(custom_minimum_size.y, height):
-		custom_minimum_size.y = height
+	var new_size: Vector2 = atlas.texture.get_size() * get_scale_factor()
+	if not custom_minimum_size.is_equal_approx(new_size):
+		custom_minimum_size = new_size
 
 
 func _toggle_blink() -> void:
