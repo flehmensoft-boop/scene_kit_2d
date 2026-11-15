@@ -10,6 +10,12 @@ var _failures: int = 0
 func _init() -> void:
 	_test_fixture_missing_collision()
 	_test_no_physics_layer()
+	_test_terrain_ground()
+	_test_terrain_fixture()
+	_test_required_counts()
+	_test_terrain_tiles()
+	_test_junction_fixture()
+	_test_shapes()
 	if _failures == 0:
 		print("PASS: test_tile_set_checker")
 	else:
@@ -36,6 +42,122 @@ func _test_no_physics_layer() -> void:
 	_expect(findings.size() == 1, "one finding for a TileSet without physics layers")
 	if findings.size() == 1:
 		_expect(findings[0].rule == TileSetChecker.RULE_NO_PHYSICS_LAYER, "rule is no_physics_layer")
+
+
+func _test_terrain_ground() -> void:
+	# Match Sides. (2, 1) has no terrain; R+B+L+T and B+L are missing.
+	var tile_set: TileSet = load("res://test_scenes/ground_tileset.tres") as TileSet
+	var found: Array[String] = _describe(TileSetChecker.check_terrain(tile_set))
+	var expected: Array[String] = [
+		"missing 0/0 T+R+B+L",
+		"missing 0/0 B+L",
+		"not_assigned 0 (2, 1)",
+	]
+	expected.sort()
+	_expect(found == expected, "ground terrain findings, got %s" % [found])
+
+
+func _test_terrain_fixture() -> void:
+	var tile_set: TileSet = load("res://test_scenes/terrain_tileset.tres") as TileSet
+	var found: Array[String] = _describe(TileSetChecker.check_terrain(tile_set))
+	var expected: Array[String] = [
+		# Path (Match Sides): the single cell and the four ends.
+		"missing 0/0 -", "missing 0/0 T", "missing 0/0 R", "missing 0/0 B", "missing 0/0 L",
+		# Grass: bottom edge, inner corner open to the top right.
+		"missing 1/0 T+TR+R+L+TL", "missing 1/0 T+R+BR+B+BL+L+TL",
+		# Grass: the top-right corner tile has no terrain, so it is missing too.
+		"missing 1/0 B+BL+L",
+		"not_assigned 1 (2, 3)",
+		"unused 1/0 (9, 4) T+TR",
+	]
+	expected.sort()
+	_expect(found == expected, "terrain fixture findings, got %s" % [found])
+
+
+func _test_required_counts() -> void:
+	_expect(TileSetChecker.required_combinations(TileSet.TERRAIN_MODE_MATCH_SIDES).size() == 16, "16 for Match Sides")
+	_expect(TileSetChecker.required_combinations(TileSet.TERRAIN_MODE_MATCH_CORNERS).size() == 16, "16 for Match Corners")
+	_expect(TileSetChecker.required_combinations(TileSet.TERRAIN_MODE_MATCH_CORNERS_AND_SIDES).size() == 47, "47 for Match Corners and Sides")
+
+
+func _test_terrain_tiles() -> void:
+	var tile_set: TileSet = load("res://test_scenes/terrain_tileset.tres") as TileSet
+	var tiles: Dictionary[String, TileSetChecker.TileRef] = TileSetChecker.terrain_tiles(tile_set)
+	var counts: Dictionary[String, int] = {}
+	for key: String in tiles:
+		var prefix: String = key.get_slice(":", 0) + ":" + key.get_slice(":", 1)
+		counts[prefix] = counts.get(prefix, 0) + 1
+	# Path 11 of 16, Grass 44 of 47 (unused and no-terrain tiles left out), Grass OK 47.
+	_expect(counts.get("0:0", 0) == 11, "path tiles, got %s" % [counts])
+	_expect(counts.get("1:0", 0) == 44, "grass tiles, got %s" % [counts])
+	_expect(counts.get("2:0", 0) == 47, "grass ok tiles, got %s" % [counts])
+
+
+func _test_junction_fixture() -> void:
+	# Field lacks the 18 junction pieces; Field OK has all 47.
+	var tile_set: TileSet = load("res://test_scenes/junction_tileset.tres") as TileSet
+	var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_terrain(tile_set)
+	var field: int = 0
+	for finding: TileSetChecker.Finding in findings:
+		_expect(finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION and finding.terrain_set == 0, "junction finding %s set %d" % [finding.rule, finding.terrain_set])
+		field += 1
+	_expect(field == 18, "18 junction pieces missing, got %d" % field)
+
+
+func _test_shapes() -> void:
+	var sides: TileSet.TerrainMode = TileSet.TERRAIN_MODE_MATCH_SIDES
+	var both: TileSet.TerrainMode = TileSet.TERRAIN_MODE_MATCH_CORNERS_AND_SIDES
+	# Bits: T=1 TR=2 R=4 BR=8 B=16 BL=32 L=64 TL=128.
+	_expect_shape(0, sides, "isolated", [])
+	_expect_shape(1, sides, "dead_end", [0])
+	_expect_shape(64, both, "dead_end", [6])
+	_expect_shape(1 | 16, sides, "straight", [0])
+	_expect_shape(4 | 64, sides, "straight", [2])
+	_expect_shape(1 | 4, sides, "turn", [0, 2])
+	_expect_shape(1 | 4 | 16, sides, "t_junction", [6])
+	_expect_shape(1 | 4 | 16 | 64, sides, "cross", [])
+	_expect_shape(16 | 32 | 64, both, "outer_corner", [1])  # Top-right corner of an area.
+	_expect_shape(1 | 2 | 4 | 64 | 128, both, "edge", [4])  # Bottom edge.
+	_expect_shape(255 & ~2, both, "inner_corner", [1])
+	_expect_shape(255, both, "inner", [])
+	_expect_shape(1 | 4 | 16 | 64 | 2, both, "other", [])  # Cross with one corner.
+	_expect_shape(2, TileSet.TERRAIN_MODE_MATCH_CORNERS, "other", [])
+	# Every combination gets a shape result without errors.
+	for mask: int in TileSetChecker.required_combinations(both):
+		_expect(TileSetChecker.classify_shape(mask, both).has("kind"), "shape of %d" % mask)
+
+
+func _expect_shape(mask: int, mode: TileSet.TerrainMode, kind: String, dirs: Array) -> void:
+	var shape: Dictionary = TileSetChecker.classify_shape(mask, mode)
+	# str() compares a typed and an untyped array by their elements.
+	_expect(shape["kind"] == kind and str(shape["dirs"]) == str(dirs), "shape of %d: want %s %s, got %s" % [mask, kind, dirs, shape])
+
+
+## Short, sorted descriptions so a whole result compares in one assertion.
+func _describe(findings: Array[TileSetChecker.Finding]) -> Array[String]:
+	var result: Array[String] = []
+	for finding: TileSetChecker.Finding in findings:
+		match finding.rule:
+			TileSetChecker.RULE_TERRAIN_NOT_ASSIGNED:
+				result.append("not_assigned %d %s" % [finding.terrain_set, finding.atlas_coords])
+			TileSetChecker.RULE_TERRAIN_UNUSED_COMBINATION:
+				result.append("unused %d/%d %s %s" % [finding.terrain_set, finding.terrain, finding.atlas_coords, _mask_name(finding.terrain_mask)])
+			TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+				result.append("missing %d/%d %s" % [finding.terrain_set, finding.terrain, _mask_name(finding.terrain_mask)])
+			_:
+				result.append(finding.rule)
+	result.sort()
+	return result
+
+
+## Mask bits in NEIGHBORS order; "-" = connects to nothing.
+func _mask_name(mask: int) -> String:
+	var names: PackedStringArray = ["T", "TR", "R", "BR", "B", "BL", "L", "TL"]
+	var parts: PackedStringArray = []
+	for bit: int in 8:
+		if mask & (1 << bit):
+			parts.append(names[bit])
+	return "+".join(parts) if not parts.is_empty() else "-"
 
 
 func _expect(condition: bool, label: String) -> void:

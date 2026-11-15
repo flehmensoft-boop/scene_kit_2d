@@ -6,9 +6,20 @@ extends VBoxContainer
 
 const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
 const AtlasPreview := preload("res://addons/scene_kit_2d/atlas_preview.gd")
+const MissingExample := preload("res://addons/scene_kit_2d/missing_example.gd")
 const I18n := preload("res://addons/scene_kit_2d/i18n.gd")
 
 const THUMBNAIL_SIZE: int = 32
+## Missing-combination icons: 3x3 cells of this size (center + neighbors).
+const PICTOGRAM_CELL: int = 8
+const PICTOGRAM_BACKGROUND: Color = Color(0.16, 0.16, 0.18)
+## Offset of each TileSetChecker.NEIGHBORS entry in the 3x3 icon.
+const PICTOGRAM_OFFSETS: Array[Vector2i] = [
+	Vector2i(1, 0), Vector2i(2, 0), Vector2i(2, 1), Vector2i(2, 2),
+	Vector2i(1, 2), Vector2i(0, 2), Vector2i(0, 1), Vector2i(0, 0),
+]
+## Groups with more missing combinations than this start collapsed.
+const MAX_EXPANDED_MISSING: int = 16
 
 
 ## One row of the result list and what it refers to.
@@ -29,6 +40,9 @@ var _results: Tree
 var _previews: Dictionary[String, AtlasPreview] = {}
 ## Key: _item_key(tile_set, source_id, coords)
 var _items: Dictionary[String, TreeItem] = {}
+## Key: _example_key(tile_set, finding)
+var _examples: Dictionary[String, MissingExample] = {}
+var _example_items: Dictionary[String, TreeItem] = {}
 ## Atlas images for thumbnails, per texture. Cleared on every check.
 var _images: Dictionary[Texture2D, Image] = {}
 
@@ -72,8 +86,12 @@ func _init() -> void:
 
 
 func _on_check_pressed() -> void:
+	check_scene(EditorInterface.get_edited_scene_root())
+
+
+## Checks the TileSets of the TileMapLayers under root and shows the results.
+func check_scene(root: Node) -> void:
 	_clear_results()
-	var root: Node = EditorInterface.get_edited_scene_root()
 	if root == null:
 		_summary.text = I18n.text("no_scene")
 		return
@@ -94,19 +112,40 @@ func _on_check_pressed() -> void:
 	for tile_set: TileSet in layers_by_tile_set:
 		var layer: TileMapLayer = layers_by_tile_set[tile_set]
 		var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_collision(tile_set)
+		findings.append_array(TileSetChecker.check_terrain(tile_set))
 		total += findings.size()
 
 		var set_item: TreeItem = _results.create_item(tree_root)
 		set_item.set_text(0, "%s  (%d)" % [_describe_tile_set(tile_set), findings.size()])
 		set_item.set_metadata(0, _make_entry(layer, tile_set, null))
 
-		# Group tile findings by atlas source for the previews.
+		# Group tile findings by atlas source for the previews, and missing
+		# terrain combinations by terrain.
 		var marks_by_source: Dictionary[int, Dictionary] = {}
+		var missing_groups: Dictionary[String, TreeItem] = {}
+		var missing_counts: Dictionary[String, int] = {}
+		var missing_findings: Dictionary[String, Array] = {}
 		for finding: TileSetChecker.Finding in findings:
-			var item: TreeItem = _results.create_item(set_item)
-			item.set_text(0, _describe_finding(finding))
-			item.set_tooltip_text(0, _describe_hint(finding))
+			var parent: TreeItem = set_item
+			if finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+				var group_key: String = "%d:%d" % [finding.terrain_set, finding.terrain]
+				if not missing_groups.has(group_key):
+					var group: TreeItem = _results.create_item(set_item)
+					group.set_tooltip_text(0, I18n.text("terrain_missing_group_hint"))
+					group.set_metadata(0, _make_entry(layer, tile_set, null))
+					missing_groups[group_key] = group
+					missing_counts[group_key] = 0
+					missing_findings[group_key] = []
+				parent = missing_groups[group_key]
+				missing_counts[group_key] += 1
+				missing_findings[group_key].append(finding)
+			var item: TreeItem = _results.create_item(parent)
+			item.set_text(0, _describe_finding(tile_set, finding))
+			item.set_tooltip_text(0, _describe_hint(tile_set, finding))
 			item.set_metadata(0, _make_entry(layer, tile_set, finding))
+			if finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+				item.set_icon(0, _make_pictogram(tile_set.get_terrain_color(finding.terrain_set, finding.terrain), finding.terrain_mask))
+				_example_items[_example_key(tile_set, finding)] = item
 			if finding.source_id < 0:
 				continue
 			var thumbnail: Texture2D = _make_thumbnail(tile_set, finding)
@@ -118,11 +157,29 @@ func _on_check_pressed() -> void:
 			if not marks_by_source.has(finding.source_id):
 				marks_by_source[finding.source_id] = {}
 			var marks: Dictionary = marks_by_source[finding.source_id]
-			var line: String = _describe_finding(finding)
+			var line: String = _describe_finding(tile_set, finding)
 			marks[finding.atlas_coords] = line if not marks.has(finding.atlas_coords) else "%s\n%s" % [marks[finding.atlas_coords], line]
+
+		for group_key: String in missing_groups:
+			var parts: PackedStringArray = group_key.split(":")
+			var terrain_set: int = int(parts[0])
+			var required: int = TileSetChecker.required_combinations(tile_set.get_terrain_set_mode(terrain_set)).size()
+			var missing: int = missing_counts[group_key]
+			var group: TreeItem = missing_groups[group_key]
+			group.set_text(0, I18n.text("terrain_missing_group", {
+				"terrain": _describe_terrain(tile_set, terrain_set, int(parts[1])),
+				"missing": missing,
+				"present": required - missing,
+				"required": required,
+			}))
+			group.collapsed = missing > MAX_EXPANDED_MISSING
 
 		for source_id: int in marks_by_source:
 			_add_preview(tile_set, source_id, marks_by_source[source_id])
+		if not missing_findings.is_empty():
+			var tiles: Dictionary[String, TileSetChecker.TileRef] = TileSetChecker.terrain_tiles(tile_set)
+			for group_key: String in missing_findings:
+				_add_examples(tile_set, missing_findings[group_key], tiles)
 
 	if total == 0:
 		_summary.text = I18n.text("summary_none", {"sets": layers_by_tile_set.size()})
@@ -156,11 +213,52 @@ func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
 	_previews[_preview_key(tile_set, source_id)] = preview
 
 
+## Cards that show each missing tile in place, under a title per terrain.
+func _add_examples(tile_set: TileSet, findings: Array, tiles: Dictionary[String, TileSetChecker.TileRef]) -> void:
+	var first: TileSetChecker.Finding = findings[0]
+	var title: Label = Label.new()
+	title.text = I18n.text("examples_title", {"terrain": _describe_terrain(tile_set, first.terrain_set, first.terrain)})
+	title.tooltip_text = I18n.text("examples_hint")
+	title.mouse_filter = Control.MOUSE_FILTER_PASS
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_preview_box.add_child(title)
+
+	var flow: HFlowContainer = HFlowContainer.new()
+	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_preview_box.add_child(flow)
+	for finding: TileSetChecker.Finding in findings:
+		var key: String = _example_key(tile_set, finding)
+		var card: VBoxContainer = VBoxContainer.new()
+		var example: MissingExample = MissingExample.new()
+		example.setup(tile_set, finding.terrain_set, finding.terrain, finding.terrain_mask, tiles)
+		example.tooltip_text = _describe_hint(tile_set, finding)
+		example.clicked.connect(_on_example_clicked.bind(key))
+		card.add_child(example)
+		var caption: Label = Label.new()
+		var shape: String = _describe_shape(tile_set, finding)
+		caption.text = shape.left(1).to_upper() + shape.substr(1)
+		caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caption.custom_minimum_size.x = example.custom_minimum_size.x
+		card.add_child(caption)
+		flow.add_child(card)
+		_examples[key] = example
+
+
 func _on_item_selected() -> void:
 	var entry: Entry = _selected_entry()
 	for preview: AtlasPreview in _previews.values():
 		preview.clear_highlight()
-	if entry == null or entry.finding == null or entry.finding.source_id < 0:
+	for example: MissingExample in _examples.values():
+		example.clear_highlight()
+	if entry == null or entry.finding == null:
+		return
+	if entry.finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+		var example: MissingExample = _examples.get(_example_key(entry.tile_set, entry.finding))
+		if example != null:
+			example.highlight()
+			_scroll_preview_to(example, Rect2(Vector2.ZERO, example.size))
+		return
+	if entry.finding.source_id < 0:
 		return
 	var preview: AtlasPreview = _previews.get(_preview_key(entry.tile_set, entry.finding.source_id))
 	if preview == null:
@@ -181,9 +279,17 @@ func _on_item_activated() -> void:
 
 
 func _on_preview_tile_clicked(coords: Vector2i, tile_set: TileSet, source_id: int) -> void:
-	var item: TreeItem = _items.get(_item_key(tile_set, source_id, coords))
+	_select_item(_items.get(_item_key(tile_set, source_id, coords)))
+
+
+func _on_example_clicked(key: String) -> void:
+	_select_item(_example_items.get(key))
+
+
+func _select_item(item: TreeItem) -> void:
 	if item == null:
 		return
+	item.uncollapse_tree()
 	item.select(0)
 	_results.scroll_to_item(item)
 	_on_item_selected()  # Do not rely on select() emitting item_selected.
@@ -204,9 +310,10 @@ func _on_preview_panned(relative: Vector2) -> void:
 	_preview_scroll.scroll_vertical -= int(relative.y)
 
 
-## Centers the tile in the preview area.
-func _scroll_preview_to(preview: AtlasPreview, rect: Rect2) -> void:
-	var center: Vector2 = preview.position + rect.get_center()
+## Centers rect (in control's coordinates) in the preview area.
+func _scroll_preview_to(control: Control, rect: Rect2) -> void:
+	var offset: Vector2 = control.get_global_rect().position - _preview_box.get_global_rect().position
+	var center: Vector2 = offset + rect.get_center()
 	_preview_scroll.scroll_horizontal = int(center.x - _preview_scroll.size.x / 2.0)
 	_preview_scroll.scroll_vertical = int(center.y - _preview_scroll.size.y / 2.0)
 
@@ -248,6 +355,19 @@ func _make_thumbnail(tile_set: TileSet, finding: TileSetChecker.Finding) -> Text
 	return ImageTexture.create_from_image(tile_image)
 
 
+## Icon of a tile that connects as in mask: the center and each connected
+## neighbor are filled with the terrain color.
+func _make_pictogram(color: Color, mask: int) -> Texture2D:
+	var image: Image = Image.create_empty(PICTOGRAM_CELL * 3, PICTOGRAM_CELL * 3, false, Image.FORMAT_RGBA8)
+	image.fill(PICTOGRAM_BACKGROUND)
+	var cell: Vector2i = Vector2i(PICTOGRAM_CELL, PICTOGRAM_CELL)
+	image.fill_rect(Rect2i(cell, cell), color)
+	for bit: int in PICTOGRAM_OFFSETS.size():
+		if mask & (1 << bit):
+			image.fill_rect(Rect2i(PICTOGRAM_OFFSETS[bit] * PICTOGRAM_CELL, cell), color)
+	return ImageTexture.create_from_image(image)
+
+
 func _get_image(texture: Texture2D) -> Image:
 	if _images.has(texture):
 		return _images[texture]
@@ -264,6 +384,8 @@ func _clear_results() -> void:
 	_results.clear()
 	_previews.clear()
 	_items.clear()
+	_examples.clear()
+	_example_items.clear()
 	_images.clear()
 	for child: Node in _preview_box.get_children():
 		_preview_box.remove_child(child)
@@ -289,6 +411,10 @@ func _preview_key(tile_set: TileSet, source_id: int) -> String:
 	return "%d:%d" % [tile_set.get_instance_id(), source_id]
 
 
+func _example_key(tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
+	return "%d:%d:%d:%d" % [tile_set.get_instance_id(), finding.terrain_set, finding.terrain, finding.terrain_mask]
+
+
 func _item_key(tile_set: TileSet, source_id: int, coords: Vector2i) -> String:
 	return "%d:%d:%d,%d" % [tile_set.get_instance_id(), source_id, coords.x, coords.y]
 
@@ -303,6 +429,8 @@ func _find_tile_map_layers(root: Node) -> Array[TileMapLayer]:
 
 
 func _editor_language() -> String:
+	if not Engine.is_editor_hint():
+		return "en"  # Run from a script (no editor settings).
 	var settings: EditorSettings = EditorInterface.get_editor_settings()
 	if settings == null or not settings.has_setting("interface/editor/editor_language"):
 		return "en"
@@ -315,26 +443,77 @@ func _describe_tile_set(tile_set: TileSet) -> String:
 	return tile_set.resource_path.get_file()
 
 
-func _describe_finding(finding: TileSetChecker.Finding) -> String:
+func _describe_terrain(tile_set: TileSet, terrain_set: int, terrain: int) -> String:
+	var terrain_name: String = tile_set.get_terrain_name(terrain_set, terrain) if terrain >= 0 else ""
+	return I18n.text("terrain_name", {"terrain_set": terrain_set, "name": terrain_name})
+
+
+## "top, right, left" style list of the neighbors in mask.
+func _describe_connections(mask: int) -> String:
+	var parts: PackedStringArray = []
+	for bit: int in TileSetChecker.NEIGHBORS.size():
+		if mask & (1 << bit):
+			parts.append(I18n.text("dir_%d" % bit))
+	if parts.is_empty():
+		return I18n.text("connections_none")
+	return I18n.text("list_separator").join(parts)
+
+
+## The missing tile named by its shape ("dead end to the top"), or by its
+## connections when the shape has no name.
+func _describe_shape(tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
+	var shape: Dictionary = TileSetChecker.classify_shape(finding.terrain_mask, tile_set.get_terrain_set_mode(finding.terrain_set))
+	var kind: String = shape["kind"]
+	var dirs: Array[int] = shape["dirs"]
+	if kind == "other":
+		return I18n.text("shape_other", {"connections": _describe_connections(finding.terrain_mask)})
+	if kind == "straight":
+		return I18n.text("shape_straight_v" if dirs[0] == 0 else "shape_straight_h")
+	var values: Dictionary = {}
+	for i: int in dirs.size():
+		values["dir" if i == 0 else "dir%d" % (i + 1)] = I18n.text("dir_%d" % dirs[i])
+	return I18n.text("shape_" + kind, values)
+
+
+func _describe_finding(tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
+	# Placeholders shared by the tile findings.
+	var values: Dictionary = {
+		"source": finding.source_id,
+		"x": finding.atlas_coords.x,
+		"y": finding.atlas_coords.y,
+		"alternative": "" if finding.alternative == 0 else I18n.text("alternative", {"alternative": finding.alternative}),
+		"layer": finding.physics_layer,
+		"terrain_set": finding.terrain_set,
+	}
 	match finding.rule:
 		TileSetChecker.RULE_NO_COLLISION:
-			var alternative: String = "" if finding.alternative == 0 else I18n.text("alternative", {"alternative": finding.alternative})
-			return I18n.text("no_collision", {
-				"source": finding.source_id,
-				"x": finding.atlas_coords.x,
-				"y": finding.atlas_coords.y,
-				"alternative": alternative,
-				"layer": finding.physics_layer,
-			})
+			return I18n.text("no_collision", values)
 		TileSetChecker.RULE_NO_PHYSICS_LAYER:
 			return I18n.text("no_physics_layer")
+		TileSetChecker.RULE_TERRAIN_NOT_ASSIGNED:
+			return I18n.text("terrain_not_assigned", values)
+		TileSetChecker.RULE_TERRAIN_UNUSED_COMBINATION:
+			values["terrain"] = _describe_terrain(tile_set, finding.terrain_set, finding.terrain)
+			return I18n.text("terrain_unused", values)
+		TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+			var mode: TileSet.TerrainMode = tile_set.get_terrain_set_mode(finding.terrain_set)
+			if TileSetChecker.classify_shape(finding.terrain_mask, mode)["kind"] == "other":
+				# Too complex to name: list the connections and point at the example.
+				return I18n.text("terrain_missing_other", {"connections": _describe_connections(finding.terrain_mask)})
+			return I18n.text("terrain_missing", {"shape": _describe_shape(tile_set, finding)})
 	return finding.rule
 
 
-func _describe_hint(finding: TileSetChecker.Finding) -> String:
+func _describe_hint(_tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
 	match finding.rule:
 		TileSetChecker.RULE_NO_COLLISION:
 			return I18n.text("no_collision_hint", {"layer": finding.physics_layer})
 		TileSetChecker.RULE_NO_PHYSICS_LAYER:
 			return I18n.text("no_physics_layer_hint")
+		TileSetChecker.RULE_TERRAIN_NOT_ASSIGNED:
+			return I18n.text("terrain_not_assigned_hint", {"terrain_set": finding.terrain_set})
+		TileSetChecker.RULE_TERRAIN_UNUSED_COMBINATION:
+			return I18n.text("terrain_unused_hint", {"connections": _describe_connections(finding.terrain_mask)})
+		TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+			return I18n.text("terrain_missing_hint", {"connections": _describe_connections(finding.terrain_mask)})
 	return ""
