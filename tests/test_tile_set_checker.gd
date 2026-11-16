@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_terrain_tiles()
 	_test_junction_fixture()
 	_test_shapes()
+	_test_out_of_range()
 	if _failures == 0:
 		print("PASS: test_tile_set_checker")
 	else:
@@ -127,6 +128,24 @@ func _test_shapes() -> void:
 		_expect(TileSetChecker.classify_shape(mask, both).has("kind"), "shape of %d" % mask)
 
 
+func _test_out_of_range() -> void:
+	# ground_tileset.tres with (0, 0) in terrain set 3 and (1, 0) on terrain 2;
+	# only terrain set 0 with terrain 0 exists. Their shapes count as missing.
+	var tile_set: TileSet = load("res://test_scenes/out_of_range_tileset.tres") as TileSet
+	var found: Array[String] = _describe(TileSetChecker.check_terrain(tile_set))
+	var expected: Array[String] = [
+		"set_out_of_range 3 (0, 0)",
+		"terrain_out_of_range 0/2 (1, 0)",
+		"missing 0/0 -",  # (0, 0) connects to nothing.
+		"missing 0/0 R",  # (1, 0)
+		"missing 0/0 T+R+B+L",
+		"missing 0/0 B+L",
+		"not_assigned 0 (2, 1)",
+	]
+	expected.sort()
+	_expect(found == expected, "out-of-range findings, got %s" % [found])
+
+
 func _expect_shape(mask: int, mode: TileSet.TerrainMode, kind: String, dirs: Array) -> void:
 	var shape: Dictionary = TileSetChecker.classify_shape(mask, mode)
 	# str() compares a typed and an untyped array by their elements.
@@ -142,6 +161,10 @@ func _describe(findings: Array[TileSetChecker.Finding]) -> Array[String]:
 				result.append("not_assigned %d %s" % [finding.terrain_set, finding.atlas_coords])
 			TileSetChecker.RULE_TERRAIN_UNUSED_COMBINATION:
 				result.append("unused %d/%d %s %s" % [finding.terrain_set, finding.terrain, finding.atlas_coords, _mask_name(finding.terrain_mask)])
+			TileSetChecker.RULE_TERRAIN_SET_OUT_OF_RANGE:
+				result.append("set_out_of_range %d %s" % [finding.terrain_set, finding.atlas_coords])
+			TileSetChecker.RULE_TERRAIN_OUT_OF_RANGE:
+				result.append("terrain_out_of_range %d/%d %s" % [finding.terrain_set, finding.terrain, finding.atlas_coords])
 			TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 				result.append("missing %d/%d %s" % [finding.terrain_set, finding.terrain, _mask_name(finding.terrain_mask)])
 			_:

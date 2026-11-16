@@ -10,6 +10,12 @@ const RULE_NO_COLLISION: String = "no_collision"
 const RULE_TERRAIN_NOT_ASSIGNED: String = "terrain_not_assigned"
 const RULE_TERRAIN_UNUSED_COMBINATION: String = "terrain_unused_combination"
 const RULE_TERRAIN_MISSING_COMBINATION: String = "terrain_missing_combination"
+## A tile whose terrain set or terrain does not exist. The editor never stores
+## such values, but a hand-edited or merged .tres file can, and Godot loads them
+## as they are. (A connection to a terrain that does not exist is dropped on
+## load, so it cannot be found.)
+const RULE_TERRAIN_SET_OUT_OF_RANGE: String = "terrain_set_out_of_range"
+const RULE_TERRAIN_OUT_OF_RANGE: String = "terrain_out_of_range"
 
 ## Neighbors of a square tile. A terrain "mask" has bit i set when the tile
 ## connects to NEIGHBORS[i] (N, NE, E, SE, S, SW, W, NW).
@@ -107,9 +113,16 @@ static func check_terrain(tile_set: TileSet) -> Array[Finding]:
 				var alternative: int = atlas.get_alternative_tile_id(coords, alt_index)
 				var data: TileData = atlas.get_tile_data(coords, alternative)
 				var terrain_set: int = data.terrain_set
-				if terrain_set < 0 or terrain_set >= tile_set.get_terrain_sets_count():
+				if terrain_set == -1:
 					continue
-				if data.terrain < 0:
+				if terrain_set < -1 or terrain_set >= tile_set.get_terrain_sets_count():
+					findings.append(_make_finding(RULE_TERRAIN_SET_OUT_OF_RANGE, source_id, coords, alternative, terrain_set, data.terrain, 0))
+					continue
+				var terrain_count: int = tile_set.get_terrains_count(terrain_set)
+				if data.terrain < -1 or data.terrain >= terrain_count:
+					findings.append(_make_finding(RULE_TERRAIN_OUT_OF_RANGE, source_id, coords, alternative, terrain_set, data.terrain, 0))
+					continue
+				if data.terrain == -1:
 					findings.append(_make_finding(RULE_TERRAIN_NOT_ASSIGNED, source_id, coords, alternative, terrain_set, -1, 0))
 					continue
 				var mode: TileSet.TerrainMode = tile_set.get_terrain_set_mode(terrain_set)

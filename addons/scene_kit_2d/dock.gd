@@ -8,6 +8,7 @@ const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
 const AtlasPreview := preload("res://addons/scene_kit_2d/atlas_preview.gd")
 const MissingExample := preload("res://addons/scene_kit_2d/missing_example.gd")
 const I18n := preload("res://addons/scene_kit_2d/i18n.gd")
+const MapOverlay := preload("res://addons/scene_kit_2d/map_overlay.gd")
 
 const THUMBNAIL_SIZE: int = 32
 ## Missing-combination icons: 3x3 cells of this size (center + neighbors).
@@ -31,7 +32,11 @@ class Entry:
 	var finding: TileSetChecker.Finding
 
 
+## Marks on the 2D viewport. The plugin draws it and redraws on its changed signal.
+var map_overlay: MapOverlay = MapOverlay.new()
+
 var _check_button: Button
+var _show_on_map: CheckBox
 var _summary: Label
 var _preview_scroll: ScrollContainer
 var _preview_box: VBoxContainer
@@ -55,6 +60,13 @@ func _init() -> void:
 	_check_button.text = I18n.text("check_button")
 	_check_button.pressed.connect(_on_check_pressed)
 	add_child(_check_button)
+
+	_show_on_map = CheckBox.new()
+	_show_on_map.text = I18n.text("show_on_map")
+	_show_on_map.tooltip_text = I18n.text("show_on_map_hint")
+	_show_on_map.button_pressed = true
+	_show_on_map.toggled.connect(func(on: bool) -> void: map_overlay.visible = on)
+	add_child(_show_on_map)
 
 	_summary = Label.new()
 	_summary.text = I18n.text("not_checked")
@@ -99,9 +111,14 @@ func check_scene(root: Node) -> void:
 	# One TileSet can be shared by several layers; check it once and
 	# remember the first layer that uses it, to select on double-click.
 	var layers_by_tile_set: Dictionary[TileSet, TileMapLayer] = {}
+	var all_layers: Dictionary[TileSet, Array] = {}
 	for layer: TileMapLayer in _find_tile_map_layers(root):
-		if layer.tile_set != null and not layers_by_tile_set.has(layer.tile_set):
+		if layer.tile_set == null:
+			continue
+		if not layers_by_tile_set.has(layer.tile_set):
 			layers_by_tile_set[layer.tile_set] = layer
+			all_layers[layer.tile_set] = []
+		all_layers[layer.tile_set].append(layer)
 
 	if layers_by_tile_set.is_empty():
 		_summary.text = I18n.text("no_layers")
@@ -114,6 +131,9 @@ func check_scene(root: Node) -> void:
 		var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_collision(tile_set)
 		findings.append_array(TileSetChecker.check_terrain(tile_set))
 		total += findings.size()
+		for marked: TileMapLayer in all_layers[tile_set]:
+			for finding: TileSetChecker.Finding in findings:
+				map_overlay.add_finding(marked, finding)
 
 		var set_item: TreeItem = _results.create_item(tree_root)
 		set_item.set_text(0, "%s  (%d)" % [_describe_tile_set(tile_set), findings.size()])
@@ -140,7 +160,11 @@ func check_scene(root: Node) -> void:
 				missing_counts[group_key] += 1
 				missing_findings[group_key].append(finding)
 			var item: TreeItem = _results.create_item(parent)
-			item.set_text(0, _describe_finding(tile_set, finding))
+			var text: String = _describe_finding(tile_set, finding)
+			var placed: int = map_overlay.count_cells(tile_set, finding)
+			if placed > 0:
+				text += I18n.text("placed_on_map", {"count": placed})
+			item.set_text(0, text)
 			item.set_tooltip_text(0, _describe_hint(tile_set, finding))
 			item.set_metadata(0, _make_entry(layer, tile_set, finding))
 			if finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
@@ -185,9 +209,6 @@ func check_scene(root: Node) -> void:
 		_summary.text = I18n.text("summary_none", {"sets": layers_by_tile_set.size()})
 	else:
 		_summary.text = I18n.text("summary", {"total": total, "sets": layers_by_tile_set.size()})
-	if not _previews.is_empty():
-		_summary.text += "
-" + I18n.text("zoom_hint")
 
 
 func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
@@ -205,6 +226,7 @@ func _add_preview(tile_set: TileSet, source_id: int, marks: Dictionary) -> void:
 		typed_marks[coords] = marks[coords]
 	var preview: AtlasPreview = AtlasPreview.new()
 	preview.setup(atlas, typed_marks)
+	preview.hint = I18n.text("zoom_hint")
 	preview.fit_width = _fit_width()
 	preview.tile_clicked.connect(_on_preview_tile_clicked.bind(tile_set, source_id))
 	preview.zoomed.connect(_on_preview_zoomed)
@@ -250,8 +272,10 @@ func _on_item_selected() -> void:
 		preview.clear_highlight()
 	for example: MissingExample in _examples.values():
 		example.clear_highlight()
+	map_overlay.highlight(null, null)
 	if entry == null or entry.finding == null:
 		return
+	map_overlay.highlight(entry.tile_set, entry.finding)
 	if entry.finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 		var example: MissingExample = _examples.get(_example_key(entry.tile_set, entry.finding))
 		if example != null:
@@ -382,6 +406,7 @@ func _get_image(texture: Texture2D) -> Image:
 
 func _clear_results() -> void:
 	_results.clear()
+	map_overlay.clear()
 	_previews.clear()
 	_items.clear()
 	_examples.clear()
@@ -495,6 +520,11 @@ func _describe_finding(tile_set: TileSet, finding: TileSetChecker.Finding) -> St
 		TileSetChecker.RULE_TERRAIN_UNUSED_COMBINATION:
 			values["terrain"] = _describe_terrain(tile_set, finding.terrain_set, finding.terrain)
 			return I18n.text("terrain_unused", values)
+		TileSetChecker.RULE_TERRAIN_SET_OUT_OF_RANGE:
+			return I18n.text("terrain_set_out_of_range", values)
+		TileSetChecker.RULE_TERRAIN_OUT_OF_RANGE:
+			values["terrain"] = finding.terrain
+			return I18n.text("terrain_out_of_range", values)
 		TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 			var mode: TileSet.TerrainMode = tile_set.get_terrain_set_mode(finding.terrain_set)
 			if TileSetChecker.classify_shape(finding.terrain_mask, mode)["kind"] == "other":
@@ -504,7 +534,7 @@ func _describe_finding(tile_set: TileSet, finding: TileSetChecker.Finding) -> St
 	return finding.rule
 
 
-func _describe_hint(_tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
+func _describe_hint(tile_set: TileSet, finding: TileSetChecker.Finding) -> String:
 	match finding.rule:
 		TileSetChecker.RULE_NO_COLLISION:
 			return I18n.text("no_collision_hint", {"layer": finding.physics_layer})
@@ -516,4 +546,8 @@ func _describe_hint(_tile_set: TileSet, finding: TileSetChecker.Finding) -> Stri
 			return I18n.text("terrain_unused_hint", {"connections": _describe_connections(finding.terrain_mask)})
 		TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 			return I18n.text("terrain_missing_hint", {"connections": _describe_connections(finding.terrain_mask)})
+		TileSetChecker.RULE_TERRAIN_SET_OUT_OF_RANGE:
+			return I18n.text("terrain_set_out_of_range_hint", {"count": tile_set.get_terrain_sets_count()}) + "\n" + I18n.text("out_of_range_cause")
+		TileSetChecker.RULE_TERRAIN_OUT_OF_RANGE:
+			return I18n.text("terrain_out_of_range_hint", {"terrain_set": finding.terrain_set, "count": tile_set.get_terrains_count(finding.terrain_set)}) + "\n" + I18n.text("out_of_range_cause")
 	return ""

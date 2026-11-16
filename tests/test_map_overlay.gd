@@ -1,0 +1,76 @@
+extends SceneTree
+## Headless test for map_overlay.gd. Exit code 0 = pass.
+## godot --headless --path . --script res://tests/test_map_overlay.gd
+
+const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
+const MapOverlay := preload("res://addons/scene_kit_2d/map_overlay.gd")
+
+var _failures: int = 0
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	await _test_broken_tilemap()
+	if _failures == 0:
+		print("PASS: test_map_overlay")
+	else:
+		printerr("FAIL: %d assertion(s) failed" % _failures)
+	quit(1 if _failures > 0 else 0)
+
+
+func _test_broken_tilemap() -> void:
+	var scene: Node = (load("res://test_scenes/broken_tilemap.tscn") as PackedScene).instantiate()
+	root.add_child(scene)  # TileMapLayer reports changes only inside the tree.
+	var layer: TileMapLayer = scene.get_node("Ground") as TileMapLayer
+	var tile_set: TileSet = layer.tile_set
+	var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_collision(tile_set)
+	findings.append_array(TileSetChecker.check_terrain(tile_set))
+
+	var overlay: MapOverlay = MapOverlay.new()
+	var emitted: Array[int] = [0]
+	overlay.changed.connect(func() -> void: emitted[0] += 1)
+	for finding: TileSetChecker.Finding in findings:
+		overlay.add_finding(layer, finding)
+
+	# README: (8, 1), (12, 1..2), (15, 1) use tiles without collision;
+	# (5, 0) uses (2, 1), which has no terrain.
+	var no_collision: int = 0
+	for finding: TileSetChecker.Finding in findings:
+		var count: int = overlay.count_cells(tile_set, finding)
+		match finding.rule:
+			TileSetChecker.RULE_NO_COLLISION:
+				no_collision += count
+			TileSetChecker.RULE_TERRAIN_NOT_ASSIGNED:
+				_expect(count == 1, "one cell uses the tile without terrain, got %d" % count)
+			TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+				_expect(count == 0, "a missing combination has no cells")
+	_expect(no_collision == 4, "four cells use tiles without collision, got %d" % no_collision)
+
+	# Painting over a marked cell updates the count and asks for a redraw.
+	var target: TileSetChecker.Finding = _first(findings, TileSetChecker.RULE_TERRAIN_NOT_ASSIGNED)
+	emitted[0] = 0
+	layer.set_cell(Vector2i(30, 0), target.source_id, target.atlas_coords, target.alternative)
+	await process_frame
+	_expect(emitted[0] > 0, "redraw requested after an edit")
+	_expect(overlay.count_cells(tile_set, target) == 2, "count follows the edit, got %d" % overlay.count_cells(tile_set, target))
+
+	overlay.highlight(tile_set, target)
+	overlay.clear()
+	_expect(overlay.count_cells(tile_set, target) == 0, "nothing after clear")
+	scene.free()
+
+
+func _first(findings: Array[TileSetChecker.Finding], rule: String) -> TileSetChecker.Finding:
+	for finding: TileSetChecker.Finding in findings:
+		if finding.rule == rule:
+			return finding
+	return null
+
+
+func _expect(condition: bool, label: String) -> void:
+	if not condition:
+		_failures += 1
+		printerr("  failed: " + label)

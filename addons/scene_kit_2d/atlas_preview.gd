@@ -24,6 +24,8 @@ const HIGHLIGHT_COLOR: Color = Color(1.0, 0.85, 0.1)
 var atlas: TileSetAtlasSource
 ## Tooltip text per marked tile. Its keys are the tiles drawn as marked.
 var marks: Dictionary[Vector2i, String] = {}
+## Shown at the end of every tooltip (how to zoom and pan).
+var hint: String = ""
 ## Width to fit the texture into while the user has not zoomed.
 var fit_width: float = 0.0:
 	set(value):
@@ -153,11 +155,14 @@ func _draw() -> void:
 
 func _get_tooltip(at_position: Vector2) -> String:
 	var coords: Vector2i = get_tile_at(at_position)
-	if coords == NO_TILE:
-		return ""
-	if marks.has(coords):
-		return "(%d, %d)\n%s" % [coords.x, coords.y, marks[coords]]
-	return "(%d, %d)" % [coords.x, coords.y]
+	var lines: PackedStringArray = []
+	if coords != NO_TILE:
+		lines.append("(%d, %d)" % [coords.x, coords.y])
+		if marks.has(coords):
+			lines.append(marks[coords])
+	if not hint.is_empty():
+		lines.append(hint)
+	return "\n".join(lines)
 
 
 func _gui_input(event: InputEvent) -> void:

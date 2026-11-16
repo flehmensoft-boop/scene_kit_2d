@@ -23,10 +23,11 @@ Godot 4 向けエディタプラグイン（2D制作支援）。最初の機能�
 ```
 addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォルダだけ）
   plugin.cfg
-  plugin.gd            EditorPlugin（ドックの登録だけ）
+  plugin.gd            EditorPlugin（ドックの登録と、2D ビューへの印の描画の中継）
   dock.gd              右上のドック。編集中シーンの TileMapLayer の TileSet を検査し、縮小図と一覧で表示
   atlas_preview.gd     アトラスの縮小図。問題のあるタイルに赤枠・斜線、選択中のタイルを黄枠で点滅。Ctrl + ホイールで拡大縮小、左右同時押し・中ボタン・Space + 左のドラッグで移動
   missing_example.gd   足りない Terrain タイルの完成例。周りを同じ Terrain の実物のタイルで塗り、置き場所に赤バツ
+  map_overlay.gd       2D ビュー上の印。問題のあるタイルを置いたセルに赤枠、選択中の行のセルに黄枠（plugin.gd が描画を中継）
   tile_set_checker.gd  検査ロジック（エディタ・UI・表示文言に依存しない。テストから直接呼ぶ）
   i18n.gd              UI 文言（英語・日本語）。エディタの表示言語で切り替え、未対応の言語は英語
 tests/                 ヘッドレスで動くテスト（SceneTree を継承、終了コード 0 で成功）
