@@ -28,6 +28,8 @@ var _tiles: Dictionary[TileMapLayer, Dictionary] = {}
 ## Cells per layer and tile_key(). Rebuilt when the layer changes.
 var _cells: Dictionary[TileMapLayer, Dictionary] = {}
 var _highlight_tile_set: TileSet
+## Set when the selected finding is about one layer only.
+var _highlight_layer: TileMapLayer
 var _highlight_key: String = ""
 
 
@@ -43,12 +45,14 @@ func clear() -> void:
 	_tiles.clear()
 	_cells.clear()
 	_highlight_tile_set = null
+	_highlight_layer = null
 	_highlight_key = ""
 	changed.emit()
 
 
 ## Marks the cells of layer that use the tile of finding. Findings without a
-## tile (such as a missing combination) are ignored.
+## tile (such as a missing combination) are ignored. An alternative of -1
+## marks every alternative of the tile.
 func add_finding(layer: TileMapLayer, finding: TileSetChecker.Finding) -> void:
 	if finding.source_id < 0:
 		return
@@ -61,13 +65,15 @@ func add_finding(layer: TileMapLayer, finding: TileSetChecker.Finding) -> void:
 
 
 ## Number of cells that use the tile of finding, on every marked layer with
-## this TileSet.
+## this TileSet (or only on finding.layer, when set).
 func count_cells(tile_set: TileSet, finding: TileSetChecker.Finding) -> int:
 	if finding.source_id < 0:
 		return 0
 	var key: String = tile_key(finding.source_id, finding.atlas_coords, finding.alternative)
 	var count: int = 0
 	for layer: TileMapLayer in _tiles:
+		if finding.layer != null and layer != finding.layer:
+			continue
 		if is_instance_valid(layer) and layer.tile_set == tile_set:
 			count += _layer_cells(layer).get(key, []).size()
 	return count
@@ -77,9 +83,11 @@ func count_cells(tile_set: TileSet, finding: TileSetChecker.Finding) -> int:
 func highlight(tile_set: TileSet, finding: TileSetChecker.Finding) -> void:
 	if finding == null or finding.source_id < 0:
 		_highlight_tile_set = null
+		_highlight_layer = null
 		_highlight_key = ""
 	else:
 		_highlight_tile_set = tile_set
+		_highlight_layer = finding.layer
 		_highlight_key = tile_key(finding.source_id, finding.atlas_coords, finding.alternative)
 	changed.emit()
 
@@ -99,7 +107,7 @@ func draw(overlay: Control) -> void:
 		var xform: Transform2D = layer.get_viewport().global_canvas_transform * layer.get_global_transform_with_canvas()
 		var half: Vector2 = Vector2(layer.tile_set.tile_size) / 2.0
 		for key: String in cells:
-			var is_highlighted: bool = layer.tile_set == _highlight_tile_set and key == _highlight_key
+			var is_highlighted: bool = layer.tile_set == _highlight_tile_set and key == _highlight_key and (_highlight_layer == null or _highlight_layer == layer)
 			for cell: Vector2i in cells[key]:
 				var center: Vector2 = layer.map_to_local(cell)
 				var points: PackedVector2Array = [

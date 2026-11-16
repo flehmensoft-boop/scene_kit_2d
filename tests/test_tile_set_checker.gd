@@ -17,6 +17,8 @@ func _init() -> void:
 	_test_junction_fixture()
 	_test_shapes()
 	_test_out_of_range()
+	_test_outside_texture()
+	_test_missing_cells()
 	if _failures == 0:
 		print("PASS: test_tile_set_checker")
 	else:
@@ -144,6 +146,66 @@ func _test_out_of_range() -> void:
 	]
 	expected.sort()
 	_expect(found == expected, "out-of-range findings, got %s" % [found])
+
+
+func _test_outside_texture() -> void:
+	# ground_tileset.tres on the top-left 2x2 tiles of its image: the other 12
+	# tiles are outside. Godot fails to create them on load (expected errors).
+	var tile_set: TileSet = load("res://test_scenes/outside_texture_tileset.tres") as TileSet
+	var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_texture(tile_set)
+	var found: Array[Vector2i] = []
+	for finding: TileSetChecker.Finding in findings:
+		_expect(finding.rule == TileSetChecker.RULE_TILE_OUTSIDE_TEXTURE and finding.source_id == 0 and finding.alternative == -1, "outside finding %s" % finding.rule)
+		found.append(finding.atlas_coords)
+	var expected: Array[Vector2i] = []
+	for y: int in 4:
+		for x: int in 4:
+			if x >= 2 or y >= 2:
+				expected.append(Vector2i(x, y))
+	_expect(found == expected, "12 tiles outside, by row, got %s" % [found])
+	var atlas: TileSetAtlasSource = tile_set.get_source(0) as TileSetAtlasSource
+	_expect(TileSetChecker.tile_region(atlas, Vector2i(3, 3)) == Rect2i(48, 48, 16, 16), "region of a tile Godot failed to create, got %s" % TileSetChecker.tile_region(atlas, Vector2i(3, 3)))
+
+	# The same tiles while the editor is open: they exist and stick out.
+	var shrunk: TileSet = (load("res://test_scenes/ground_tileset.tres") as TileSet).duplicate(true) as TileSet
+	var shrunk_atlas: TileSetAtlasSource = shrunk.get_source(0) as TileSetAtlasSource
+	shrunk_atlas.texture = atlas.texture
+	_expect(shrunk_atlas.get_tiles_count() == 16, "tiles stay when the image shrinks")
+	_expect(TileSetChecker.check_texture(shrunk).size() == 12, "12 tiles stick out, got %d" % TileSetChecker.check_texture(shrunk).size())
+
+	_expect(TileSetChecker.check_texture(load("res://test_scenes/ground_tileset.tres") as TileSet).is_empty(), "none in the ground fixture")
+	_expect(TileSetChecker.check_texture(load("res://test_scenes/removed_tiles_tileset.tres") as TileSet).is_empty(), "none after removing them")
+
+
+func _test_missing_cells() -> void:
+	# After Remove Tiles Outside the Texture, the cells that used the 12 tiles stay.
+	var scene: Node = (load("res://test_scenes/removed_tiles_tilemap.tscn") as PackedScene).instantiate()
+	var layer: TileMapLayer = scene.get_node("Ground") as TileMapLayer
+	var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_cells(layer)
+	var found: Array[Vector2i] = []
+	for finding: TileSetChecker.Finding in findings:
+		_expect(finding.rule == TileSetChecker.RULE_CELL_MISSING_TILE and finding.layer == layer and finding.alternative == 0, "missing cell finding %s" % finding.rule)
+		found.append(finding.atlas_coords)
+	found.sort()
+	var expected: Array[Vector2i] = [
+		Vector2i(0, 2), Vector2i(0, 3), Vector2i(1, 2), Vector2i(1, 3), Vector2i(2, 0), Vector2i(2, 1),
+		Vector2i(2, 2), Vector2i(2, 3), Vector2i(3, 0), Vector2i(3, 1), Vector2i(3, 2), Vector2i(3, 3),
+	]
+	expected.sort()
+	_expect(found == expected, "12 removed tiles used on the map, got %s" % [found])
+	scene.free()
+
+	# A source that does not exist, and no findings on the fixtures that are fine.
+	scene = (load("res://test_scenes/broken_tilemap.tscn") as PackedScene).instantiate()
+	layer = scene.get_node("Ground") as TileMapLayer
+	_expect(TileSetChecker.check_cells(layer).is_empty(), "no missing cells in the ground fixture")
+	layer.set_cell(Vector2i(40, 0), 7, Vector2i(0, 0), 0)
+	findings = TileSetChecker.check_cells(layer)
+	_expect(findings.size() == 1 and findings[0].source_id == 7, "missing source found, got %d" % findings.size())
+	scene.free()
+	scene = (load("res://test_scenes/outside_texture_tilemap.tscn") as PackedScene).instantiate()
+	_expect(TileSetChecker.check_cells(scene.get_node("Ground") as TileMapLayer).is_empty(), "tiles outside the image are not missing cells")
+	scene.free()
 
 
 func _expect_shape(mask: int, mode: TileSet.TerrainMode, kind: String, dirs: Array) -> void:

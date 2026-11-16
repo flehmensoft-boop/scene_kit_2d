@@ -16,6 +16,13 @@ const RULE_TERRAIN_MISSING_COMBINATION: String = "terrain_missing_combination"
 ## load, so it cannot be found.)
 const RULE_TERRAIN_SET_OUT_OF_RANGE: String = "terrain_set_out_of_range"
 const RULE_TERRAIN_OUT_OF_RANGE: String = "terrain_out_of_range"
+## A tile set up on a larger image: it reaches outside the texture, usually
+## because the image was made smaller. Godot cannot draw it. Such a finding has
+## alternative -1 (every alternative of the tile).
+const RULE_TILE_OUTSIDE_TEXTURE: String = "tile_outside_texture"
+## Cells of a TileMapLayer that use a tile the TileSet does not have (removed,
+## or its source deleted). They show nothing and Godot prints no error.
+const RULE_CELL_MISSING_TILE: String = "cell_missing_tile"
 
 ## Neighbors of a square tile. A terrain "mask" has bit i set when the tile
 ## connects to NEIGHBORS[i] (N, NE, E, SE, S, SW, W, NW).
@@ -35,7 +42,10 @@ class Finding:
 	var rule: String = ""
 	var source_id: int = -1
 	var atlas_coords: Vector2i = Vector2i(-1, -1)
+	## -1 = every alternative of the tile.
 	var alternative: int = 0
+	## Set for findings about cells of one layer (RULE_CELL_MISSING_TILE).
+	var layer: TileMapLayer
 	var physics_layer: int = -1
 	var terrain_set: int = -1
 	var terrain: int = -1
@@ -144,6 +154,85 @@ static func check_terrain(tile_set: TileSet) -> Array[Finding]:
 				if not present.has("%d:%d:%d" % [terrain_set, terrain, mask]):
 					findings.append(_make_finding(RULE_TERRAIN_MISSING_COMBINATION, -1, Vector2i(-1, -1), 0, terrain_set, terrain, mask))
 	return findings
+
+
+## Reports every tile that reaches outside its atlas texture.
+static func check_texture(tile_set: TileSet) -> Array[Finding]:
+	var findings: Array[Finding] = []
+	for source_index: int in tile_set.get_source_count():
+		var source_id: int = tile_set.get_source_id(source_index)
+		var atlas: TileSetAtlasSource = tile_set.get_source(source_id) as TileSetAtlasSource
+		if atlas == null:
+			continue
+		for coords: Vector2i in tiles_outside_texture(atlas):
+			findings.append(_make_finding(RULE_TILE_OUTSIDE_TEXTURE, source_id, coords, -1, -1, -1, 0))
+	return findings
+
+
+## Tiles of atlas that reach outside its texture, sorted by row.
+##
+## When the image shrinks while the editor is open, these are ordinary tiles
+## that stick out. When a TileSet is loaded with a smaller image, Godot fails to
+## create them ("Cannot create tile"), but keeps their data and saves it again:
+## get_tiles_count() leaves them out, has_tile() is true, and they appear in
+## the property list. Both cases are found here.
+static func tiles_outside_texture(atlas: TileSetAtlasSource) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if atlas.texture == null or not atlas.has_tiles_outside_texture():
+		return result
+	var texture_rect: Rect2i = Rect2i(Vector2i.ZERO, Vector2i(atlas.texture.get_size()))
+	var regex: RegEx = RegEx.create_from_string("^(-?\\d+):(-?\\d+)/0$")
+	for property: Dictionary in atlas.get_property_list():
+		var found: RegExMatch = regex.search(property["name"])
+		if found == null:
+			continue
+		var coords: Vector2i = Vector2i(int(found.get_string(1)), int(found.get_string(2)))
+		if atlas.get_tile_at_coords(coords) != coords or not texture_rect.encloses(tile_region(atlas, coords)):
+			result.append(coords)
+	result.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return result
+
+
+## Where the tile is (or would be) on the texture. Unlike
+## get_tile_texture_region(), also works for a tile Godot failed to create.
+static func tile_region(atlas: TileSetAtlasSource, coords: Vector2i) -> Rect2i:
+	var tile_size: Vector2i = atlas.get_tile_size_in_atlas(coords) if atlas.get_tile_at_coords(coords) == coords else Vector2i.ONE
+	var step: Vector2i = atlas.texture_region_size + atlas.separation
+	return Rect2i(atlas.margins + coords * step, tile_size * step - atlas.separation)
+
+
+## Reports the cells of layer that use a tile, source or alternative the
+## TileSet does not have, one finding per tile.
+static func check_cells(layer: TileMapLayer) -> Array[Finding]:
+	var findings: Array[Finding] = []
+	var tile_set: TileSet = layer.tile_set
+	if tile_set == null:
+		return findings
+	var reported: Dictionary[String, bool] = {}
+	for cell: Vector2i in layer.get_used_cells():
+		var source_id: int = layer.get_cell_source_id(cell)
+		var coords: Vector2i = layer.get_cell_atlas_coords(cell)
+		var alternative: int = layer.get_cell_alternative_tile(cell)
+		var key: String = "%d:%d,%d:%d" % [source_id, coords.x, coords.y, alternative]
+		if reported.has(key) or _has_cell_tile(tile_set, source_id, coords, alternative):
+			continue
+		reported[key] = true
+		var finding: Finding = _make_finding(RULE_CELL_MISSING_TILE, source_id, coords, alternative, -1, -1, 0)
+		finding.layer = layer
+		findings.append(finding)
+	return findings
+
+
+static func _has_cell_tile(tile_set: TileSet, source_id: int, coords: Vector2i, alternative: int) -> bool:
+	if not tile_set.has_source(source_id):
+		return false
+	var source: TileSetSource = tile_set.get_source(source_id)
+	var collection: TileSetScenesCollectionSource = source as TileSetScenesCollectionSource
+	if collection != null:
+		return collection.has_scene_tile_id(alternative)
+	# A tile outside the texture still answers has_tile(); check_texture()
+	# reports it.
+	return source.has_tile(coords) and source.has_alternative_tile(coords, alternative)
 
 
 ## Connections of the tile to its own terrain, or -1 when it connects to

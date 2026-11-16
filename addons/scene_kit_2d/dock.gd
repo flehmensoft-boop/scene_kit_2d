@@ -128,12 +128,18 @@ func check_scene(root: Node) -> void:
 	var total: int = 0
 	for tile_set: TileSet in layers_by_tile_set:
 		var layer: TileMapLayer = layers_by_tile_set[tile_set]
-		var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_collision(tile_set)
+		var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_texture(tile_set)
+		findings.append_array(TileSetChecker.check_collision(tile_set))
 		findings.append_array(TileSetChecker.check_terrain(tile_set))
-		total += findings.size()
 		for marked: TileMapLayer in all_layers[tile_set]:
 			for finding: TileSetChecker.Finding in findings:
 				map_overlay.add_finding(marked, finding)
+		# Cell checks are per layer, and marked on that layer only.
+		for marked: TileMapLayer in all_layers[tile_set]:
+			for finding: TileSetChecker.Finding in TileSetChecker.check_cells(marked):
+				map_overlay.add_finding(marked, finding)
+				findings.append(finding)
+		total += findings.size()
 
 		var set_item: TreeItem = _results.create_item(tree_root)
 		set_item.set_text(0, "%s  (%d)" % [_describe_tile_set(tile_set), findings.size()])
@@ -166,12 +172,12 @@ func check_scene(root: Node) -> void:
 				text += I18n.text("placed_on_map", {"count": placed})
 			item.set_text(0, text)
 			item.set_tooltip_text(0, _describe_hint(tile_set, finding))
-			item.set_metadata(0, _make_entry(layer, tile_set, finding))
+			item.set_metadata(0, _make_entry(finding.layer if finding.layer != null else layer, tile_set, finding))
 			if finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 				item.set_icon(0, _make_pictogram(tile_set.get_terrain_color(finding.terrain_set, finding.terrain), finding.terrain_mask))
 				_example_items[_example_key(tile_set, finding)] = item
-			if finding.source_id < 0:
-				continue
+			if finding.source_id < 0 or finding.rule == TileSetChecker.RULE_CELL_MISSING_TILE:
+				continue  # No tile in the TileSet to show.
 			var thumbnail: Texture2D = _make_thumbnail(tile_set, finding)
 			if thumbnail != null:
 				item.set_icon(0, thumbnail)
@@ -282,7 +288,7 @@ func _on_item_selected() -> void:
 			example.highlight()
 			_scroll_preview_to(example, Rect2(Vector2.ZERO, example.size))
 		return
-	if entry.finding.source_id < 0:
+	if entry.finding.source_id < 0 or entry.finding.rule == TileSetChecker.RULE_CELL_MISSING_TILE:
 		return
 	var preview: AtlasPreview = _previews.get(_preview_key(entry.tile_set, entry.finding.source_id))
 	if preview == null:
@@ -506,7 +512,7 @@ func _describe_finding(tile_set: TileSet, finding: TileSetChecker.Finding) -> St
 		"source": finding.source_id,
 		"x": finding.atlas_coords.x,
 		"y": finding.atlas_coords.y,
-		"alternative": "" if finding.alternative == 0 else I18n.text("alternative", {"alternative": finding.alternative}),
+		"alternative": "" if finding.alternative <= 0 else I18n.text("alternative", {"alternative": finding.alternative}),
 		"layer": finding.physics_layer,
 		"terrain_set": finding.terrain_set,
 	}
@@ -525,6 +531,14 @@ func _describe_finding(tile_set: TileSet, finding: TileSetChecker.Finding) -> St
 		TileSetChecker.RULE_TERRAIN_OUT_OF_RANGE:
 			values["terrain"] = finding.terrain
 			return I18n.text("terrain_out_of_range", values)
+		TileSetChecker.RULE_TILE_OUTSIDE_TEXTURE:
+			var texture_size: Vector2i = Vector2i((tile_set.get_source(finding.source_id) as TileSetAtlasSource).texture.get_size())
+			values["width"] = texture_size.x
+			values["height"] = texture_size.y
+			return I18n.text("tile_outside_texture", values)
+		TileSetChecker.RULE_CELL_MISSING_TILE:
+			values["layer_name"] = finding.layer.name
+			return I18n.text("cell_missing_tile", values)
 		TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 			var mode: TileSet.TerrainMode = tile_set.get_terrain_set_mode(finding.terrain_set)
 			if TileSetChecker.classify_shape(finding.terrain_mask, mode)["kind"] == "other":
@@ -550,4 +564,8 @@ func _describe_hint(tile_set: TileSet, finding: TileSetChecker.Finding) -> Strin
 			return I18n.text("terrain_set_out_of_range_hint", {"count": tile_set.get_terrain_sets_count()}) + "\n" + I18n.text("out_of_range_cause")
 		TileSetChecker.RULE_TERRAIN_OUT_OF_RANGE:
 			return I18n.text("terrain_out_of_range_hint", {"terrain_set": finding.terrain_set, "count": tile_set.get_terrains_count(finding.terrain_set)}) + "\n" + I18n.text("out_of_range_cause")
+		TileSetChecker.RULE_TILE_OUTSIDE_TEXTURE:
+			return I18n.text("tile_outside_texture_hint")
+		TileSetChecker.RULE_CELL_MISSING_TILE:
+			return I18n.text("cell_missing_tile_hint")
 	return ""

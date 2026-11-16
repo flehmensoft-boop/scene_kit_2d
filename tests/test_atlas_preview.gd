@@ -70,12 +70,28 @@ func _init() -> void:
 	preview._gui_input(_motion(Vector2(2, 2), MOUSE_BUTTON_MASK_MIDDLE))
 	_expect(pans.size() == 2, "middle drag pans")
 	preview.free()
+	_test_outside_texture()
 
 	if _failures == 0:
 		print("PASS: test_atlas_preview")
 	else:
 		printerr("FAIL: %d assertion(s) failed" % _failures)
 	quit(1 if _failures > 0 else 0)
+
+
+func _test_outside_texture() -> void:
+	# 32 px image whose 16 px tiles reach to 64 px: the preview covers them.
+	var tile_set: TileSet = load("res://test_scenes/outside_texture_tileset.tres") as TileSet
+	var atlas: TileSetAtlasSource = tile_set.get_source(0) as TileSetAtlasSource
+	var marks: Dictionary[Vector2i, String] = {Vector2i(3, 3): "outside", Vector2i(2, 0): "outside"}
+	var preview: AtlasPreview = AtlasPreview.new()
+	preview.setup(atlas, marks)
+	preview.fit_width = 130.0  # 64 px content -> integer scale 2
+	_expect(preview.custom_minimum_size.is_equal_approx(Vector2(128, 128)), "size covers the tiles outside, got %s" % preview.custom_minimum_size)
+	_expect(preview.get_tile_rect(Vector2i(3, 3)) == Rect2(96, 96, 32, 32), "rect of a tile outside, got %s" % preview.get_tile_rect(Vector2i(3, 3)))
+	_expect(preview.get_tile_at(Vector2(100, 100)) == Vector2i(3, 3), "hit a tile outside")
+	_expect(preview.get_tile_at(Vector2(100, 70)) == AtlasPreview.NO_TILE, "unmarked area outside is no tile")
+	preview.free()
 
 
 func _button(index: MouseButton, pressed: bool, mask: int) -> InputEventMouseButton:

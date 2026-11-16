@@ -2,6 +2,8 @@
 extends Control
 ## Draws a TileSetAtlasSource texture and marks tiles that have findings.
 ## Fits the given width until the user zooms with Ctrl + mouse wheel.
+## Marked tiles outside the texture are drawn as frames on the empty area
+## beyond it.
 
 signal tile_clicked(coords: Vector2i)
 ## Emitted after a zoom. Content under local_position (old scale) should be
@@ -10,6 +12,8 @@ signal zoomed(local_position: Vector2, ratio: float)
 ## Emitted while dragging to pan (left + right, middle, or Space + left).
 ## The view should scroll by -relative.
 signal panned(relative: Vector2)
+
+const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
 
 const NO_TILE: Vector2i = Vector2i(-1, -1)
 const MAX_FIT_SCALE: float = 8.0
@@ -20,6 +24,8 @@ const GRID_COLOR: Color = Color(1.0, 1.0, 1.0, 0.25)
 const MARK_COLOR: Color = Color(1.0, 0.2, 0.2)
 const MARK_FILL: Color = Color(1.0, 0.2, 0.2, 0.3)
 const HIGHLIGHT_COLOR: Color = Color(1.0, 0.85, 0.1)
+## Edge of the texture, drawn when marks reach beyond it.
+const TEXTURE_EDGE_COLOR: Color = Color(1.0, 1.0, 1.0, 0.6)
 
 var atlas: TileSetAtlasSource
 ## Tooltip text per marked tile. Its keys are the tiles drawn as marked.
@@ -98,7 +104,7 @@ func get_scale_factor() -> float:
 		return _user_scale
 	if atlas == null or atlas.texture == null or fit_width <= 0.0:
 		return 1.0
-	var scale_factor: float = minf(fit_width / atlas.texture.get_width(), MAX_FIT_SCALE)
+	var scale_factor: float = minf(fit_width / _content_size().x, MAX_FIT_SCALE)
 	if scale_factor >= 1.0:
 		scale_factor = floorf(scale_factor)  # Integer scale keeps pixel art sharp.
 	return scale_factor
@@ -107,7 +113,7 @@ func get_scale_factor() -> float:
 ## Rect of the tile in this control's coordinates.
 func get_tile_rect(coords: Vector2i) -> Rect2:
 	var scale_factor: float = get_scale_factor()
-	var region: Rect2 = Rect2(atlas.get_tile_texture_region(coords))
+	var region: Rect2 = Rect2(_tile_region(coords))
 	return Rect2(region.position * scale_factor, region.size * scale_factor)
 
 
@@ -126,6 +132,9 @@ func get_tile_at(local_position: Vector2) -> Vector2i:
 		var coords: Vector2i = atlas.get_tile_id(tile_index)
 		if get_tile_rect(coords).has_point(local_position):
 			return coords
+	for coords: Vector2i in marks:  # Tiles Godot failed to create.
+		if get_tile_rect(coords).has_point(local_position):
+			return coords
 	return NO_TILE
 
 
@@ -133,7 +142,12 @@ func _draw() -> void:
 	if atlas == null or atlas.texture == null:
 		return
 	var texture_size: Vector2 = atlas.texture.get_size()
-	draw_texture_rect(atlas.texture, Rect2(Vector2.ZERO, texture_size * get_scale_factor()), false)
+	var texture_rect: Rect2 = Rect2(Vector2.ZERO, texture_size * get_scale_factor())
+	draw_texture_rect(atlas.texture, texture_rect, false)
+	if not _content_size().is_equal_approx(texture_size):
+		draw_rect(texture_rect, TEXTURE_EDGE_COLOR, false, 1.0)
+		for coords: Vector2i in marks:
+			draw_rect(get_tile_rect(coords), GRID_COLOR, false, 1.0)
 
 	# A grid of tiny tiles is noise; draw it only when tiles are big enough.
 	if atlas.get_tiles_count() > 0 and get_tile_rect(atlas.get_tile_id(0)).size.x >= MIN_GRID_SIZE:
@@ -213,9 +227,26 @@ func _is_pan_drag(mask: int) -> bool:
 func _update_min_size() -> void:
 	if atlas == null or atlas.texture == null:
 		return
-	var new_size: Vector2 = atlas.texture.get_size() * get_scale_factor()
+	var new_size: Vector2 = _content_size() * get_scale_factor()
 	if not custom_minimum_size.is_equal_approx(new_size):
 		custom_minimum_size = new_size
+
+
+## Texture region of the tile, also for a tile Godot failed to create
+## (get_tile_texture_region() returns an empty rect for it).
+func _tile_region(coords: Vector2i) -> Rect2i:
+	var region: Rect2i = atlas.get_tile_texture_region(coords) if atlas.get_tile_at_coords(coords) == coords else Rect2i()
+	if region.has_area():
+		return region
+	return TileSetChecker.tile_region(atlas, coords)
+
+
+## Texture size, enlarged to cover marked tiles outside the texture.
+func _content_size() -> Vector2:
+	var rect: Rect2 = Rect2(Vector2.ZERO, atlas.texture.get_size())
+	for coords: Vector2i in marks:
+		rect = rect.merge(Rect2(_tile_region(coords)))
+	return rect.size
 
 
 func _toggle_blink() -> void:

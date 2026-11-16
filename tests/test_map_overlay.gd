@@ -14,6 +14,7 @@ func _init() -> void:
 
 func _run() -> void:
 	await _test_broken_tilemap()
+	_test_outside_texture()
 	if _failures == 0:
 		print("PASS: test_map_overlay")
 	else:
@@ -61,6 +62,38 @@ func _test_broken_tilemap() -> void:
 	overlay.clear()
 	_expect(overlay.count_cells(tile_set, target) == 0, "nothing after clear")
 	scene.free()
+
+
+func _test_outside_texture() -> void:
+	# 28 cells use the 12 tiles outside the image, and later the removed tiles.
+	var outside: Node = (load("res://test_scenes/outside_texture_tilemap.tscn") as PackedScene).instantiate()
+	var layer: TileMapLayer = outside.get_node("Ground") as TileMapLayer
+	var overlay: MapOverlay = MapOverlay.new()
+	var count: int = 0
+	for finding: TileSetChecker.Finding in TileSetChecker.check_texture(layer.tile_set):
+		overlay.add_finding(layer, finding)
+		count += overlay.count_cells(layer.tile_set, finding)
+	_expect(count == 28, "28 cells use tiles outside the image, got %d" % count)
+
+	var removed: Node = (load("res://test_scenes/removed_tiles_tilemap.tscn") as PackedScene).instantiate()
+	var removed_layer: TileMapLayer = removed.get_node("Ground") as TileMapLayer
+	# A second layer with the same TileSet: findings of one layer count only there.
+	var other: TileMapLayer = removed_layer.duplicate() as TileMapLayer
+	other.clear()
+	other.set_cell(Vector2i(0, 0), 0, Vector2i(3, 3), 0)
+	removed.add_child(other)
+	overlay.clear()
+	count = 0
+	var findings: Array[TileSetChecker.Finding] = TileSetChecker.check_cells(removed_layer)
+	for finding: TileSetChecker.Finding in findings:
+		overlay.add_finding(removed_layer, finding)
+	for finding: TileSetChecker.Finding in TileSetChecker.check_cells(other):
+		overlay.add_finding(other, finding)
+	for finding: TileSetChecker.Finding in findings:
+		count += overlay.count_cells(removed_layer.tile_set, finding)
+	_expect(count == 28, "28 cells use removed tiles on the first layer, got %d" % count)
+	outside.free()
+	removed.free()
 
 
 func _first(findings: Array[TileSetChecker.Finding], rule: String) -> TileSetChecker.Finding:
