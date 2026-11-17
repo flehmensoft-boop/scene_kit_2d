@@ -17,6 +17,9 @@ const TileSetChecker := preload("res://addons/scene_kit_2d/tile_set_checker.gd")
 
 const NO_TILE: Vector2i = Vector2i(-1, -1)
 const MAX_FIT_SCALE: float = 8.0
+## Fitting never draws a tile larger than this (a single large tile would
+## otherwise fill the dock).
+const MAX_FIT_TILE_SIZE: float = 128.0
 const ZOOM_LEVELS: Array[float] = [0.125, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0]
 const MIN_MARK_SIZE: float = 12.0
 const MIN_GRID_SIZE: float = 6.0
@@ -104,7 +107,9 @@ func get_scale_factor() -> float:
 		return _user_scale
 	if atlas == null or atlas.texture == null or fit_width <= 0.0:
 		return 1.0
-	var scale_factor: float = minf(fit_width / _content_size().x, MAX_FIT_SCALE)
+	var tile_size: Vector2i = atlas.texture_region_size
+	var max_scale: float = maxf(1.0, MAX_FIT_TILE_SIZE / maxi(tile_size.x, tile_size.y))
+	var scale_factor: float = minf(fit_width / _content_size().x, minf(MAX_FIT_SCALE, max_scale))
 	if scale_factor >= 1.0:
 		scale_factor = floorf(scale_factor)  # Integer scale keeps pixel art sharp.
 	return scale_factor

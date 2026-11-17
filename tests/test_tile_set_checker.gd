@@ -15,8 +15,10 @@ func _init() -> void:
 	_test_required_counts()
 	_test_terrain_tiles()
 	_test_junction_fixture()
+	_test_corners_fixture()
 	_test_shapes()
 	_test_out_of_range()
+	_test_terrain_shape_skipped()
 	_test_outside_texture()
 	_test_missing_cells()
 	if _failures == 0:
@@ -107,6 +109,21 @@ func _test_junction_fixture() -> void:
 	_expect(field == 18, "18 junction pieces missing, got %d" % field)
 
 
+func _test_corners_fixture() -> void:
+	# Corner (Match Corners) lacks NE alone and the diagonal NE + SW; Corner OK has all 16.
+	var tile_set: TileSet = load("res://test_scenes/corners_tileset.tres") as TileSet
+	var found: Array[String] = _describe(TileSetChecker.check_terrain(tile_set))
+	var expected: Array[String] = ["missing 0/0 TR", "missing 0/0 TR+BL"]
+	expected.sort()
+	_expect(found == expected, "corners fixture findings, got %s" % [found])
+	var tiles: Dictionary[String, TileSetChecker.TileRef] = TileSetChecker.terrain_tiles(tile_set)
+	var counts: Dictionary[String, int] = {}
+	for key: String in tiles:
+		var prefix: String = key.get_slice(":", 0)
+		counts[prefix] = counts.get(prefix, 0) + 1
+	_expect(counts.get("0", 0) == 14 and counts.get("1", 0) == 16, "corners tiles, got %s" % [counts])
+
+
 func _test_shapes() -> void:
 	var sides: TileSet.TerrainMode = TileSet.TERRAIN_MODE_MATCH_SIDES
 	var both: TileSet.TerrainMode = TileSet.TERRAIN_MODE_MATCH_CORNERS_AND_SIDES
@@ -128,6 +145,17 @@ func _test_shapes() -> void:
 	# Every combination gets a shape result without errors.
 	for mask: int in TileSetChecker.required_combinations(both):
 		_expect(TileSetChecker.classify_shape(mask, both).has("kind"), "shape of %d" % mask)
+
+
+func _test_terrain_shape_skipped() -> void:
+	# Terrains on non-square tiles are not checked, and the dock says so.
+	var tile_set: TileSet = (load("res://test_scenes/ground_tileset.tres") as TileSet).duplicate(true) as TileSet
+	_expect(not TileSetChecker.is_terrain_check_skipped(tile_set), "square terrains are checked")
+	tile_set.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
+	_expect(TileSetChecker.is_terrain_check_skipped(tile_set), "isometric terrains are skipped")
+	_expect(TileSetChecker.check_terrain(tile_set).is_empty(), "no terrain findings when skipped")
+	tile_set.remove_terrain_set(0)
+	_expect(not TileSetChecker.is_terrain_check_skipped(tile_set), "nothing skipped without terrain sets")
 
 
 func _test_out_of_range() -> void:

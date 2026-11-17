@@ -14,6 +14,7 @@ func _init() -> void:
 	_test_dead_end()
 	_test_outer_corner()
 	_test_size()
+	_test_corners()
 	if _failures == 0:
 		print("PASS: test_missing_example")
 	else:
@@ -63,6 +64,16 @@ func _test_size() -> void:
 	# 24 px tiles: scale 1, 5 x 5 cells.
 	_expect(example.custom_minimum_size == Vector2(120, 120), "size, got %s" % example.custom_minimum_size)
 	_expect(example.get_cell_rect(Vector2i.ZERO) == Rect2(48, 48, 24, 24), "center cell rect")
+	example.free()
+
+
+func _test_corners() -> void:
+	# Match Corners draws the tile's shape large; same size as the other modes.
+	var tile_set: TileSet = load("res://test_scenes/corners_tileset.tres") as TileSet
+	var example: MissingExample = MissingExample.new()
+	example.setup(tile_set, 0, 0, 2, TileSetChecker.terrain_tiles(tile_set))
+	_expect(example.custom_minimum_size == Vector2(120, 120), "corners size, got %s" % example.custom_minimum_size)
+	_expect(example.get_cell_rect(Vector2i.ZERO) == Rect2(48, 48, 24, 24), "corners center cell rect")
 	example.free()
 
 

@@ -14,6 +14,8 @@ const THUMBNAIL_SIZE: int = 32
 ## Missing-combination icons: 3x3 cells of this size (center + neighbors).
 const PICTOGRAM_CELL: int = 8
 const PICTOGRAM_BACKGROUND: Color = Color(0.16, 0.16, 0.18)
+## Rows that are not problems (checks skipped).
+const NOTE_COLOR: Color = Color(0.6, 0.6, 0.6)
 ## Offset of each TileSetChecker.NEIGHBORS entry in the 3x3 icon.
 const PICTOGRAM_OFFSETS: Array[Vector2i] = [
 	Vector2i(1, 0), Vector2i(2, 0), Vector2i(2, 1), Vector2i(2, 2),
@@ -21,6 +23,9 @@ const PICTOGRAM_OFFSETS: Array[Vector2i] = [
 ]
 ## Groups with more missing combinations than this start collapsed.
 const MAX_EXPANDED_MISSING: int = 16
+## Findings of the same kind are folded into one row when there are at least
+## this many (missing terrain combinations are grouped by terrain instead).
+const MIN_RULE_GROUP: int = 2
 
 
 ## One row of the result list and what it refers to.
@@ -144,6 +149,13 @@ func check_scene(root: Node) -> void:
 		var set_item: TreeItem = _results.create_item(tree_root)
 		set_item.set_text(0, "%s  (%d)" % [_describe_tile_set(tile_set), findings.size()])
 		set_item.set_metadata(0, _make_entry(layer, tile_set, null))
+		if TileSetChecker.is_terrain_check_skipped(tile_set):
+			# Not a problem, but without it "no problems" would read as checked.
+			var note: TreeItem = _results.create_item(set_item)
+			note.set_text(0, I18n.text("terrain_shape_skipped"))
+			note.set_tooltip_text(0, I18n.text("terrain_shape_skipped_hint"))
+			note.set_custom_color(0, NOTE_COLOR)
+			note.set_metadata(0, _make_entry(layer, tile_set, null))
 
 		# Group tile findings by atlas source for the previews, and missing
 		# terrain combinations by terrain.
@@ -151,9 +163,29 @@ func check_scene(root: Node) -> void:
 		var missing_groups: Dictionary[String, TreeItem] = {}
 		var missing_counts: Dictionary[String, int] = {}
 		var missing_findings: Dictionary[String, Array] = {}
+		var rule_counts: Dictionary[String, int] = {}
+		for finding: TileSetChecker.Finding in findings:
+			var rule_key: String = _rule_group_key(finding)
+			rule_counts[rule_key] = rule_counts.get(rule_key, 0) + 1
+		var rule_groups: Dictionary[String, TreeItem] = {}
+		var rule_placed: Dictionary[String, int] = {}
 		for finding: TileSetChecker.Finding in findings:
 			var parent: TreeItem = set_item
-			if finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
+			var rule_key: String = _rule_group_key(finding)
+			var placed: int = map_overlay.count_cells(tile_set, finding)
+			if finding.rule != TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION and rule_counts[rule_key] >= MIN_RULE_GROUP:
+				if not rule_groups.has(rule_key):
+					var rule_group: TreeItem = _results.create_item(set_item)
+					rule_group.set_tooltip_text(0, _describe_hint(tile_set, finding))
+					rule_group.set_metadata(0, _make_entry(layer, tile_set, null))
+					rule_group.collapsed = true
+					rule_groups[rule_key] = rule_group
+					rule_placed[rule_key] = 0
+					_set_rule_group_text(rule_group, finding, rule_counts[rule_key], 0)
+				parent = rule_groups[rule_key]
+				rule_placed[rule_key] += placed
+				_set_rule_group_text(parent, finding, rule_counts[rule_key], rule_placed[rule_key])
+			elif finding.rule == TileSetChecker.RULE_TERRAIN_MISSING_COMBINATION:
 				var group_key: String = "%d:%d" % [finding.terrain_set, finding.terrain]
 				if not missing_groups.has(group_key):
 					var group: TreeItem = _results.create_item(set_item)
@@ -167,7 +199,6 @@ func check_scene(root: Node) -> void:
 				missing_findings[group_key].append(finding)
 			var item: TreeItem = _results.create_item(parent)
 			var text: String = _describe_finding(tile_set, finding)
-			var placed: int = map_overlay.count_cells(tile_set, finding)
 			if placed > 0:
 				text += I18n.text("placed_on_map", {"count": placed})
 			item.set_text(0, text)
@@ -366,6 +397,10 @@ func _make_thumbnail(tile_set: TileSet, finding: TileSetChecker.Finding) -> Text
 	var atlas: TileSetAtlasSource = tile_set.get_source(finding.source_id) as TileSetAtlasSource
 	if atlas == null or atlas.texture == null:
 		return null
+	if finding.rule == TileSetChecker.RULE_TILE_OUTSIDE_TEXTURE:
+		# Nothing to cut out, and a tile Godot could not create on load has no
+		# animation frame, so asking for its region prints an error.
+		return null
 	var image: Image = _get_image(atlas.texture)
 	if image == null:
 		return null
@@ -471,7 +506,28 @@ func _editor_language() -> String:
 func _describe_tile_set(tile_set: TileSet) -> String:
 	if tile_set.resource_path.is_empty():
 		return I18n.text("embedded_tile_set")
+	if tile_set.resource_path.contains("::"):
+		# Saved inside a scene: "res://a/main.tscn::TileSet_x" -> "main.tscn (embedded)".
+		return I18n.text("embedded_in", {"file": tile_set.resource_path.get_slice("::", 0).get_file()})
 	return tile_set.resource_path.get_file()
+
+
+## Findings with the same key share a group row: the rule, and for collision
+## the physics layer.
+func _rule_group_key(finding: TileSetChecker.Finding) -> String:
+	if finding.rule == TileSetChecker.RULE_NO_COLLISION:
+		return "%s:%d" % [finding.rule, finding.physics_layer]
+	return finding.rule
+
+
+func _set_rule_group_text(group: TreeItem, finding: TileSetChecker.Finding, count: int, placed: int) -> void:
+	var text: String = I18n.text("rule_group", {
+		"title": I18n.text("group_" + finding.rule, {"layer": finding.physics_layer}),
+		"count": count,
+	})
+	if placed > 0:
+		text += I18n.text("placed_on_map", {"count": placed})
+	group.set_text(0, text)
 
 
 func _describe_terrain(tile_set: TileSet, terrain_set: int, terrain: int) -> String:

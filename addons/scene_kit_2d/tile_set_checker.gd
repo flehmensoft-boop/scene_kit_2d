@@ -97,6 +97,12 @@ static func check_collision(tile_set: TileSet) -> Array[Finding]:
 	return findings
 
 
+## True if check_terrain skips this TileSet's terrains: it has terrain sets,
+## but its tiles are not square (isometric, half-offset or hexagon).
+static func is_terrain_check_skipped(tile_set: TileSet) -> bool:
+	return tile_set.tile_shape != TileSet.TILE_SHAPE_SQUARE and tile_set.get_terrain_sets_count() > 0
+
+
 ## Terrain checks for square tiles (other tile shapes are skipped):
 ## - a tile in a terrain set without a terrain: never placed by painting
 ## - Match Corners and Sides: a corner connection without both sides next to

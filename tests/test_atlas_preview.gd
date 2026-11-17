@@ -24,6 +24,18 @@ func _init() -> void:
 	_expect(preview._get_tooltip(Vector2(50, 50)).contains("no collision"), "tooltip of marked tile")
 	_expect(preview._get_tooltip(Vector2(10, 10)) == "(0, 0)", "tooltip of plain tile")
 
+	# Large tiles: fitting stops at MAX_FIT_TILE_SIZE (and never below scale 1).
+	var large: TileSetAtlasSource = atlas.duplicate() as TileSetAtlasSource
+	large.texture_region_size = Vector2i(48, 48)
+	var large_preview: AtlasPreview = AtlasPreview.new()
+	large_preview.setup(large, {} as Dictionary[Vector2i, String])
+	large_preview.fit_width = 1000.0
+	_expect(is_equal_approx(large_preview.get_scale_factor(), 2.0), "48 px tiles fit at most 2x, got %s" % large_preview.get_scale_factor())
+	large.texture_region_size = Vector2i(64, 32)
+	large_preview.fit_width = 1000.0
+	_expect(is_equal_approx(large_preview.get_scale_factor(), 2.0), "64 px wide tiles fit at most 2x, got %s" % large_preview.get_scale_factor())
+	large_preview.free()
+
 	# Scaled down (64 px texture in 32 px): tiles are 8 px, marks stay 12 px.
 	preview.fit_width = 32.0
 	var mark: Rect2 = preview.get_mark_rect(Vector2i(1, 1))
