@@ -500,7 +500,10 @@ func _editor_language() -> String:
 	var settings: EditorSettings = EditorInterface.get_editor_settings()
 	if settings == null or not settings.has_setting("interface/editor/editor_language"):
 		return "en"
-	return str(settings.get_setting("interface/editor/editor_language"))
+	var language: String = str(settings.get_setting("interface/editor/editor_language"))
+	if language == "auto" or language.is_empty():
+		return OS.get_locale()  # Godot 4.6+ default: follow the OS, as the editor does.
+	return language
 
 
 func _describe_tile_set(tile_set: TileSet) -> String:

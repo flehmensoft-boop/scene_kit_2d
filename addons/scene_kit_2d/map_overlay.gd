@@ -105,17 +105,14 @@ func draw(overlay: Control) -> void:
 		var cells: Dictionary = _layer_cells(layer)
 		# The same transform as the built-in TileMap editor uses.
 		var xform: Transform2D = layer.get_viewport().global_canvas_transform * layer.get_global_transform_with_canvas()
-		var half: Vector2 = Vector2(layer.tile_set.tile_size) / 2.0
+		var shape: PackedVector2Array = cell_shape(layer.tile_set)
 		for key: String in cells:
 			var is_highlighted: bool = layer.tile_set == _highlight_tile_set and key == _highlight_key and (_highlight_layer == null or _highlight_layer == layer)
 			for cell: Vector2i in cells[key]:
 				var center: Vector2 = layer.map_to_local(cell)
-				var points: PackedVector2Array = [
-					xform * (center + Vector2(-half.x, -half.y)),
-					xform * (center + Vector2(half.x, -half.y)),
-					xform * (center + Vector2(half.x, half.y)),
-					xform * (center + Vector2(-half.x, half.y)),
-				]
+				var points: PackedVector2Array = []
+				for corner: Vector2 in shape:
+					points.append(xform * (center + corner))
 				if is_highlighted:
 					highlighted.append(points)
 				else:
@@ -123,6 +120,27 @@ func draw(overlay: Control) -> void:
 	# On top, so neighboring frames do not cover them.
 	for points: PackedVector2Array in highlighted:
 		_draw_frame(overlay, points, HIGHLIGHT_FILL, HIGHLIGHT_COLOR, HIGHLIGHT_WIDTH)
+
+
+## Outline of one cell around its center, in the layer's coordinates. The
+## same shape as the built-in TileMap editor draws (a diamond for isometric,
+## a hexagon for hexagon tiles).
+static func cell_shape(tile_set: TileSet) -> PackedVector2Array:
+	var unit: PackedVector2Array
+	match tile_set.tile_shape:
+		TileSet.TILE_SHAPE_ISOMETRIC:
+			unit = [Vector2(0.0, -0.5), Vector2(0.5, 0.0), Vector2(0.0, 0.5), Vector2(-0.5, 0.0)]
+		TileSet.TILE_SHAPE_HEXAGON:
+			unit = [Vector2(0.0, -0.5), Vector2(0.5, -0.25), Vector2(0.5, 0.25), Vector2(0.0, 0.5), Vector2(-0.5, 0.25), Vector2(-0.5, -0.25)]
+			if tile_set.tile_offset_axis == TileSet.TILE_OFFSET_AXIS_VERTICAL:
+				for i: int in unit.size():
+					unit[i] = Vector2(unit[i].y, unit[i].x)
+		_:  # Square and half-offset square.
+			unit = [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]
+	var size: Vector2 = Vector2(tile_set.tile_size)
+	for i: int in unit.size():
+		unit[i] *= size
+	return unit
 
 
 ## Cells per tile_key() on layer, looked up once until the layer changes.

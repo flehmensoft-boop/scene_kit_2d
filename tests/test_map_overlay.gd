@@ -15,6 +15,7 @@ func _init() -> void:
 func _run() -> void:
 	await _test_broken_tilemap()
 	_test_outside_texture()
+	_test_cell_shape()
 	if _failures == 0:
 		print("PASS: test_map_overlay")
 	else:
@@ -62,6 +63,36 @@ func _test_broken_tilemap() -> void:
 	overlay.clear()
 	_expect(overlay.count_cells(tile_set, target) == 0, "nothing after clear")
 	scene.free()
+
+
+## The marks follow the cell shape: neighboring cells share edges, not areas.
+func _test_cell_shape() -> void:
+	var tile_set: TileSet = TileSet.new()
+	tile_set.tile_size = Vector2i(64, 32)
+	var square: PackedVector2Array = MapOverlay.cell_shape(tile_set)
+	_expect(square == PackedVector2Array([Vector2(-32, -16), Vector2(32, -16), Vector2(32, 16), Vector2(-32, 16)]), "square cell, got %s" % square)
+
+	tile_set.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
+	var diamond: PackedVector2Array = MapOverlay.cell_shape(tile_set)
+	_expect(diamond == PackedVector2Array([Vector2(0, -16), Vector2(32, 0), Vector2(0, 16), Vector2(-32, 0)]), "isometric cell, got %s" % diamond)
+	# Two neighbors on an isometric layer touch along one edge.
+	var layer: TileMapLayer = TileMapLayer.new()
+	layer.tile_set = tile_set
+	var offset: Vector2 = layer.map_to_local(layer.get_neighbor_cell(Vector2i.ZERO, TileSet.CELL_NEIGHBOR_BOTTOM_RIGHT_SIDE)) - layer.map_to_local(Vector2i.ZERO)
+	var shared: int = 0
+	for corner: Vector2 in diamond:
+		if diamond.has(corner + offset):
+			shared += 1
+	_expect(shared == 2, "isometric neighbors share 2 corners, got %d" % shared)
+	layer.free()
+
+	tile_set.tile_shape = TileSet.TILE_SHAPE_HEXAGON
+	tile_set.tile_size = Vector2i(32, 32)
+	var hexagon: PackedVector2Array = MapOverlay.cell_shape(tile_set)
+	_expect(hexagon.size() == 6 and hexagon[0] == Vector2(0, -16), "pointy-top hexagon, got %s" % hexagon)
+	tile_set.tile_offset_axis = TileSet.TILE_OFFSET_AXIS_VERTICAL
+	hexagon = MapOverlay.cell_shape(tile_set)
+	_expect(hexagon.size() == 6 and hexagon[0] == Vector2(-16, 0), "flat-top hexagon, got %s" % hexagon)
 
 
 func _test_outside_texture() -> void:
