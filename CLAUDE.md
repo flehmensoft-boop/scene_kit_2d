@@ -32,8 +32,12 @@ addons/scene_kit_2d/   プラグイン本体（配布するのはこのフォル
   i18n.gd              UI 文言（英語・日本語）。エディタの表示言語で切り替え、未対応の言語は英語
 tests/                 ヘッドレスで動くテスト（SceneTree を継承、終了コード 0 で成功）
 test_scenes/           検証用の素材（わざと不具合を含む。README.md に正解一覧）
+demo/                  見本シーン（手描きの素材、わざと不具合を含む）
+screenshots/           README 用の画像（.gdignore で Godot に取り込ませない）
 project.godot          動作確認用のプロジェクト
 ```
+
+- 配布 zip（`git archive`、GitHub のリリースの zip）は `addons/` だけになるよう `.gitattributes` の export-ignore で絞っている。`addons/scene_kit_2d/` には LICENSE と短い README のコピーを置く
 
 - `*.uid` と `*.import` はコミットする。`.godot/` はコミットしない
 - 改行は LF（`.gitattributes` で統一）

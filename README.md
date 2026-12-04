@@ -6,6 +6,8 @@
 
 Scene Kit 2D is an editor plugin for Godot 4. Open a scene, press one button, and it lists the problems in the TileSets that the scene uses and marks them on the map.
 
+![The Scene Kit 2D dock next to the 2D view. Cells with a problem tile have a red frame; cells of the selected row have a yellow one.](screenshots/overview_en.png)
+
 ## Features
 
 - **Works in the editor, on your scene.** It checks the TileSet of every `TileMapLayer` in the open scene. Nothing to export or import, and it does not change your files.
